@@ -7,6 +7,17 @@ from torch import nn
 from torch.nn import functional as F
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.nn.utils.rnn import pad_sequence, pack_padded_sequence, pad_packed_sequence
+from torch.utils.checkpoint import checkpoint
+
+
+ARMS = ("g", "g-rgb", "g-utonia", "g-rgb-utonia")
+ARM_FLAGS = {
+    "g": ("geometry_valid",),
+    "g-rgb": ("geometry_valid", "rgb_valid"),
+    "g-utonia": ("geometry_valid", "lidar_valid"),
+    "g-rgb-utonia": ("geometry_valid", "rgb_valid", "lidar_valid"),
+}
+TEMPORAL_BLOCKS = ("bilstm-96", "framewise-mlp")
 
 
 def _frame_chunks(counts: list[int], max_frames: int, max_padded_tokens: int,
@@ -50,6 +61,17 @@ class BiLSTMTemporalBlock(nn.Module):
         encoded, _ = pad_packed_sequence(encoded, batch_first=True, total_length=x.shape[1])
         encoded = self.projection(self.dropout(encoded))
         return encoded.masked_fill(~valid[..., None], 0.)
+
+
+class FramewiseMLPTemporalBlock(nn.Module):
+    """Apply the same two-layer MLP independently at every timestep."""
+
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.Sequential(nn.Linear(128, 771), nn.GELU(), nn.Dropout(.1), nn.Linear(771, 128))
+
+    def forward(self, x: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        return self.layers(x).masked_fill(~valid[..., None], 0.)
 
 
 class SpatialReadout(nn.Module):
@@ -135,14 +157,20 @@ class UtoniaReadout(SpatialReadout):
 
 
 class E005Model(nn.Module):
-    """Full E005 input-to-logit path for the `g-rgb-utonia` BiLSTM checkpoint."""
+    """E005 input-to-logit path for one frozen-feature arm and temporal block."""
 
-    def __init__(self, profile: dict):
+    def __init__(self, profile: dict, arm: str = "g-rgb-utonia", temporal: str = "bilstm-96"):
         super().__init__()
+        if arm not in ARMS:
+            raise ValueError(f"Unknown E005 arm: {arm}")
+        if temporal not in TEMPORAL_BLOCKS:
+            raise ValueError(f"Unknown E005 temporal block: {temporal}")
+        if temporal == "framewise-mlp" and arm != "g-rgb-utonia":
+            raise ValueError("framewise-mlp is supported only for the full E005 arm")
         if (not isinstance(profile, dict) or profile.get("frame_chunk", 0) < 1
                 or profile.get("frame_tokens", 0) < 1 or profile.get("ordinary_tokens", 0) < 1):
             raise ValueError("Expected positive frame_chunk, frame_tokens and ordinary_tokens profile limits")
-        self.profile = dict(profile)
+        self.arm, self.temporal_name, self.profile = arm, temporal, dict(profile)
         folded = profile.get("fold_single_query", False)
         packed = profile.get("pack_lidar_projection", False)
         sorted_frames = profile.get("sort_frames_by_tokens", False)
@@ -151,15 +179,23 @@ class E005Model(nn.Module):
         self.pack_lidar_projection = packed
         self.sort_frames_by_tokens = sorted_frames
 
+        has_rgb = "rgb" in arm
+        has_lidar = "utonia" in arm
         self.geometry = nn.Sequential(nn.Linear(20, 64), nn.GELU(), nn.Linear(64, 64), nn.GELU())
         self.geometry_norm = nn.LayerNorm(64)
-        self.rgb = RGBPatchReadout(folded_attention=folded)
-        self.rgb_norm = nn.LayerNorm(128)
-        self.rgb_branch_dropout = nn.Dropout1d(.5)
-        self.lidar = UtoniaReadout(folded_attention=folded)
-        self.lidar_norm = nn.LayerNorm(128)
-        self.fusion = nn.Linear(323, 128)
+        self.rgb = RGBPatchReadout(folded_attention=folded) if has_rgb else None
+        self.rgb_norm = nn.LayerNorm(128) if has_rgb else None
+        self.rgb_branch_dropout = nn.Dropout1d(.5) if has_rgb else None
+        self.lidar = UtoniaReadout(folded_attention=folded) if has_lidar else None
+        self.lidar_norm = nn.LayerNorm(128) if has_lidar else None
+        self.fusion = nn.Linear(64 + 128 * int(has_rgb) + 128 * int(has_lidar) + len(ARM_FLAGS[arm]), 128)
         self.temporal = BiLSTMTemporalBlock(.1)
+        if temporal == "framewise-mlp":
+            # Preserve the seed-0 initialization of every layer after the old BiLSTM.
+            # The original implementation first initialized the BiLSTM, then created
+            # this MLP inside fork_rng so its weights do not advance the global stream.
+            with torch.random.fork_rng(devices=[]):
+                self.temporal = FramewiseMLPTemporalBlock()
         self.final_norm = nn.LayerNorm(128)
         self.head = nn.Linear(128, 4)
 
@@ -167,12 +203,23 @@ class E005Model(nn.Module):
         return _frame_chunks(counts, self.profile["frame_chunk"], self.profile["frame_tokens"],
                              sort_by_size=self.sort_frames_by_tokens)
 
-    def _readout(self, module: SpatialReadout, counts: list[int], inputs, project) -> torch.Tensor:
+    def _padded_tokens(self, counts: list[int]) -> int:
+        return sum(len(indices) * max(counts[index] for index in indices)
+                   for indices in self._chunks(counts))
+
+    def _readout(self, module: SpatialReadout, counts: list[int], inputs, project,
+                 mode: str) -> torch.Tensor:
         device = self.head.weight.device
         result = self.head.weight.new_zeros((len(counts), 128))
         for indices in self._chunks(counts):
-            projected = project(indices, inputs(indices))
-            descriptor = module(projected, module.seed)
+            cpu_inputs = inputs(indices)
+
+            def encode(*values, frame_indices=tuple(indices)):
+                return module(project(frame_indices, values[:-1]), values[-1])
+
+            descriptor = (checkpoint(encode, *cpu_inputs, module.seed, use_reentrant=False)
+                          if mode == "recompute" and self.training and torch.is_grad_enabled()
+                          else encode(*cpu_inputs, module.seed))
             result = result.index_copy(0, torch.tensor(indices, device=device), descriptor)
         return result
 
@@ -197,7 +244,9 @@ class E005Model(nn.Module):
                     or (patch and present and tokens.shape[0] != 256)):
                 raise ValueError("Spatial validity flags and token sets disagree")
 
-    def forward(self, batch: dict[str, object]) -> torch.Tensor:
+    def forward(self, batch: dict[str, object], *, mode: str | None = None) -> torch.Tensor:
+        if mode not in (None, "ordinary", "recompute"):
+            raise ValueError("Unknown E005 spatial execution mode")
         device = self.head.weight.device
         geometry, flags = (batch[key].to(device=device, dtype=torch.float32) for key in ("geometry", "flags"))
         lengths = batch["lengths"]
@@ -206,8 +255,8 @@ class E005Model(nn.Module):
                 or lengths.shape != (geometry.shape[0],)):
             raise ValueError("Invalid geometry/lengths shapes")
         b, t, _ = geometry.shape
-        if flags.shape != (b, t, 3):
-            raise ValueError("Expected three E005 validity flags per timestep")
+        if flags.shape != (b, t, len(ARM_FLAGS[self.arm])):
+            raise ValueError("Invalid E005 validity flags for model arm")
         if (lengths <= 0).any() or (lengths > t).any():
             raise ValueError("Invalid complete-track lengths")
         valid = torch.arange(t, device=device)[None, :] < lengths.to(device)[:, None]
@@ -218,56 +267,87 @@ class E005Model(nn.Module):
         flags = flags.masked_fill(~valid[..., None], 0.)
         g = self.geometry_norm(self.geometry(geometry)) * flags[..., :1]
 
-        rgb_frames = batch["rgb_frames"]
-        rgb_valid = (flags[..., 1].bool() & valid).reshape(-1).tolist()
-        self._check_tokens(rgb_frames, 772, rgb_valid, patch=True)
-        rgb_counts = [len(x) for x in rgb_frames]
-        rgb = self._readout(self.rgb, rgb_counts,
-            lambda indices: [rgb_frames[i] for i in indices],
-            lambda _indices, frames: self.rgb.project_frames(
-                [frame.to(device=device, dtype=torch.float32) for frame in frames]))
-        rgb = self.rgb_norm(rgb.reshape(b, t, 128))
-        rgb = self.rgb_branch_dropout(rgb.transpose(1, 2)).transpose(1, 2) * flags[..., 1:2]
+        descriptors = [g]
+        token_counts = []
+        if self.rgb is not None:
+            rgb_frames = batch["rgb_frames"]
+            rgb_valid = (flags[..., 1].bool() & valid).reshape(-1).tolist()
+            self._check_tokens(rgb_frames, 772, rgb_valid, patch=True)
+            rgb_counts = [len(x) for x in rgb_frames]
+            token_counts.append(rgb_counts)
+        else:
+            rgb_frames, rgb_counts = None, []
 
-        stage3, stage5 = batch["lidar_levels"]
-        lidar_valid = (flags[..., 2].bool() & valid).reshape(-1).tolist()
-        self._check_tokens(stage3, 77, lidar_valid, allow_empty=True)
-        self._check_tokens(stage5, 221, lidar_valid, allow_empty=True)
-        lidar_counts = [len(x) + len(y) for x, y in zip(stage3, stage5, strict=True)]
-        if any(present and count == 0 for present, count in zip(lidar_valid, lidar_counts, strict=True)):
-            raise ValueError("LiDAR validity flags and token levels disagree")
-        lidar = self._readout(self.lidar, lidar_counts,
-            lambda indices: [value for i in indices for value in (stage3[i], stage5[i])],
-            lambda _indices, values: self._project_lidar(values, device))
-        lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., 2:3]
+        if self.lidar is not None:
+            stage3, stage5 = batch["lidar_levels"]
+            lidar_index = 2 if self.rgb is not None else 1
+            lidar_valid = (flags[..., lidar_index].bool() & valid).reshape(-1).tolist()
+            self._check_tokens(stage3, 77, lidar_valid, allow_empty=True)
+            self._check_tokens(stage5, 221, lidar_valid, allow_empty=True)
+            lidar_counts = [len(x) + len(y) for x, y in zip(stage3, stage5, strict=True)]
+            if any(present and count == 0 for present, count in zip(lidar_valid, lidar_counts, strict=True)):
+                raise ValueError("LiDAR validity flags and token levels disagree")
+            token_counts.append(lidar_counts)
+        else:
+            stage3 = stage5 = None
+            lidar_counts = []
 
-        fused = self.fusion(torch.cat((g, rgb, lidar, flags), -1))
+        if mode is None:
+            mode = ("ordinary" if sum(self._padded_tokens(counts) for counts in token_counts)
+                    <= self.profile["ordinary_tokens"] else "recompute")
+
+        if self.rgb is not None:
+            rgb = self._readout(self.rgb, rgb_counts,
+                lambda indices: [rgb_frames[i] for i in indices],
+                lambda _indices, frames: self.rgb.project_frames(
+                    [frame.to(device=device, dtype=torch.float32) for frame in frames]), mode)
+            rgb = self.rgb_norm(rgb.reshape(b, t, 128))
+            rgb = self.rgb_branch_dropout(rgb.transpose(1, 2)).transpose(1, 2) * flags[..., 1:2]
+            descriptors.append(rgb)
+
+        if self.lidar is not None:
+            lidar = self._readout(self.lidar, lidar_counts,
+                lambda indices: [value for i in indices for value in (stage3[i], stage5[i])],
+                lambda _indices, values: self._project_lidar(values, device), mode)
+            lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., lidar_index:lidar_index + 1]
+            descriptors.append(lidar)
+
+        fused = self.fusion(torch.cat((*descriptors, flags), -1))
         encoded = self.temporal(fused, valid)
         return self.head(self.final_norm(encoded)).masked_fill(~valid[..., None], 0.)
 
 
-def build_model(profile: dict) -> E005Model:
-    """Construct the full multimodal E005 model; caller loads weights and sets eval mode."""
-    return E005Model(profile)
+def build_model(profile: dict, arm: str = "g-rgb-utonia",
+                temporal: str = "bilstm-96") -> E005Model:
+    """Construct an E005 arm; caller loads weights and sets eval mode."""
+    return E005Model(profile, arm=arm, temporal=temporal)
 
 
 def collate_tracks(samples: list[dict]) -> dict[str, object]:
-    """Pad complete tracks and flatten cached spatial tokens in batch/time order."""
+    """Pad tracks and flatten whichever cached spatial branches their arm uses."""
     if not samples:
         raise ValueError("Cannot collate an empty track batch")
-    required = {"geometry", "flags", "rgb_frames", "lidar_levels"}
+    required = {"geometry", "flags"}
     if any(not required.issubset(sample) for sample in samples):
         raise ValueError(f"Each sample must provide {sorted(required)}")
+    optional = {"rgb_frames", "lidar_levels"}
+    present_optional = set(samples[0]) & optional
+    if any((set(sample) & optional) != present_optional for sample in samples):
+        raise ValueError("All samples in a batch must use the same optional spatial branches")
     lengths = torch.tensor([len(sample["geometry"]) for sample in samples], dtype=torch.int64)
     if (lengths <= 0).any():
         raise ValueError("Tracks must be nonempty")
     for sample, length in zip(samples, lengths.tolist(), strict=True):
-        if sample["geometry"].shape != (length, 20) or sample["flags"].shape != (length, 3):
+        if sample["geometry"].shape != (length, 20) or sample["flags"].ndim != 2 or sample["flags"].shape[0] != length:
             raise ValueError("Geometry/flags do not match track length")
-        if len(sample["rgb_frames"]) != length or len(sample["lidar_levels"]) != 2:
-            raise ValueError("Cached spatial frames do not match track length")
-        if any(len(level) != length for level in sample["lidar_levels"]):
-            raise ValueError("LiDAR token levels do not match track length")
+        if "rgb_frames" in present_optional and len(sample["rgb_frames"]) != length:
+            raise ValueError("RGB token frames do not match track length")
+        if "lidar_levels" in present_optional:
+            if len(sample["lidar_levels"]) != 2 or any(len(level) != length for level in sample["lidar_levels"]):
+                raise ValueError("LiDAR token levels do not match track length")
+    flag_widths = {sample["flags"].shape[1] for sample in samples}
+    if len(flag_widths) != 1:
+        raise ValueError("All samples in a batch must use the same arm flags")
 
     t = int(lengths.max())
     batch = {
@@ -293,15 +373,20 @@ def collate_tracks(samples: list[dict]) -> dict[str, object]:
         batch["gt_valid"] = pad_sequence([sample["gt_valid"].bool() for sample in samples],
                                          batch_first=True, padding_value=False)
 
-    empty_rgb = torch.zeros((0, 772), dtype=samples[0]["rgb_frames"][0].dtype)
-    batch["rgb_frames"] = [frame for sample, length in zip(samples, lengths.tolist(), strict=True)
-                           for frame in sample["rgb_frames"] + [empty_rgb] * (t - length)]
-    empty3 = torch.zeros((0, 77), dtype=samples[0]["lidar_levels"][0][0].dtype)
-    empty5 = torch.zeros((0, 221), dtype=samples[0]["lidar_levels"][1][0].dtype)
-    batch["lidar_levels"] = tuple([
-        frame for sample, length in zip(samples, lengths.tolist(), strict=True)
-        for frame in sample["lidar_levels"][level] + [empty3 if level == 0 else empty5] * (t - length)
-    ] for level in range(2))
+    if "rgb_frames" in present_optional:
+        rgb_dtype = next((frame.dtype for sample in samples for frame in sample["rgb_frames"]), torch.float16)
+        empty_rgb = torch.zeros((0, 772), dtype=rgb_dtype)
+        batch["rgb_frames"] = [frame for sample, length in zip(samples, lengths.tolist(), strict=True)
+                               for frame in sample["rgb_frames"] + [empty_rgb] * (t - length)]
+    if "lidar_levels" in present_optional:
+        dtype3 = next((frame.dtype for sample in samples for frame in sample["lidar_levels"][0]), torch.float16)
+        dtype5 = next((frame.dtype for sample in samples for frame in sample["lidar_levels"][1]), torch.float16)
+        empty3 = torch.zeros((0, 77), dtype=dtype3)
+        empty5 = torch.zeros((0, 221), dtype=dtype5)
+        batch["lidar_levels"] = tuple([
+            frame for sample, length in zip(samples, lengths.tolist(), strict=True)
+            for frame in sample["lidar_levels"][level] + [empty3 if level == 0 else empty5] * (t - length)
+        ] for level in range(2))
 
     for source, target in (("locator", "locators"), ("archive", "archives"),
                            ("prediction_metadata", "prediction_metadata"), ("metadata", "metadata")):

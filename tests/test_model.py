@@ -56,10 +56,10 @@ def _empty(width):
     return torch.empty((0, width), dtype=torch.float16)
 
 
-def _sample(length, rgb_valid, lidar_valid):
+def _sample(length, rgb_valid, lidar_valid, arm="g-rgb-utonia"):
     geometry = torch.randn(length, 20, dtype=torch.float32)
-    flags = torch.stack((torch.ones(length), torch.tensor(rgb_valid).float(),
-                         torch.tensor(lidar_valid).float()), -1)
+    flags_full = torch.stack((torch.ones(length), torch.tensor(rgb_valid).float(),
+                              torch.tensor(lidar_valid).float()), -1)
     rgb = [torch.randn(256, 772, dtype=torch.float16) if present else _empty(772)
            for present in rgb_valid]
     stage3, stage5 = [], []
@@ -67,16 +67,21 @@ def _sample(length, rgb_valid, lidar_valid):
         # A valid frame can have tokens at only one of Tiny-Utonia's two readout levels.
         stage3.append(torch.randn(4, 77, dtype=torch.float16) if present and index != 2 else _empty(77))
         stage5.append(torch.randn(2, 221, dtype=torch.float16) if present else _empty(221))
-    return {
+    sample = {
         "geometry": geometry,
-        "flags": flags,
-        "rgb_frames": rgb,
-        "lidar_levels": (stage3, stage5),
         "targets": torch.zeros(length, dtype=torch.int64),
         "gt_valid": torch.ones(length, dtype=torch.bool),
         "locator": f"track-{length}",
         "prediction_metadata": {"group": "scene"},
     }
+    indices = {"g": (0,), "g-rgb": (0, 1), "g-utonia": (0, 2),
+               "g-rgb-utonia": (0, 1, 2)}[arm]
+    sample["flags"] = flags_full[:, indices]
+    if "rgb" in arm:
+        sample["rgb_frames"] = rgb
+    if "utonia" in arm:
+        sample["lidar_levels"] = (stage3, stage5)
+    return sample
 
 
 @unittest.skipIf(torch is None, "PyTorch is an optional dependency for CPU replay")
@@ -95,6 +100,74 @@ class E005ModelTests(unittest.TestCase):
         actual = {name: tuple(value.shape) for name, value in model.state_dict().items()}
         self.assertEqual(actual, _expected_checkpoint_shapes())
         self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), 782660)
+
+    def test_seeded_full_model_logits_match_road_inference(self):
+        torch.manual_seed(918)
+        model = build_model(self.profile).eval()
+        with torch.inference_mode():
+            logits = model(collate_tracks([_sample(1, [True], [True])]))
+        torch.testing.assert_close(
+            logits.flatten(),
+            torch.tensor([-0.8117544055, 0.7909216881, 0.7134037018, -0.0685233995]),
+            rtol=0., atol=2e-6)
+
+    def test_arm_and_temporal_parameter_counts(self):
+        expected = {"g": 213124, "g-rgb": 528516,
+                    "g-utonia": 467268, "g-rgb-utonia": 782660}
+        for arm, count in expected.items():
+            with self.subTest(arm=arm):
+                model = build_model(self.profile, arm=arm)
+                self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), count)
+        framewise = build_model(self.profile, temporal="framewise-mlp")
+        self.assertEqual(sum(parameter.numel() for parameter in framewise.parameters()), 782663)
+        self.assertIn("temporal.layers.0.weight", framewise.state_dict())
+        self.assertNotIn("temporal.lstm.weight_ih_l0", framewise.state_dict())
+
+    def test_framewise_initialization_preserves_other_seeded_weights(self):
+        torch.manual_seed(404)
+        bilstm = build_model(self.profile)
+        torch.manual_seed(404)
+        framewise = build_model(self.profile, temporal="framewise-mlp")
+        for name, value in bilstm.state_dict().items():
+            if not name.startswith("temporal."):
+                self.assertTrue(torch.equal(value, framewise.state_dict()[name]), name)
+
+    def test_optional_branch_batches_match_each_arm(self):
+        cases = (("g", False, False), ("g-rgb", True, False), ("g-utonia", False, True))
+        for arm, use_rgb, use_lidar in cases:
+            with self.subTest(arm=arm):
+                samples = [_sample(2, [True, False], [True, False], arm),
+                           _sample(1, [False], [False], arm)]
+                batch = collate_tracks(samples)
+                self.assertEqual("rgb_frames" in batch, use_rgb)
+                self.assertEqual("lidar_levels" in batch, use_lidar)
+                logits = build_model(self.profile, arm=arm).eval()(batch)
+                self.assertEqual(tuple(logits.shape), (2, 2, 4))
+                self.assertTrue(torch.isfinite(logits).all())
+                self.assertTrue(torch.equal(logits[1, 1], torch.zeros(4)))
+
+    def test_spatial_recomputation_preserves_dropout_output_and_gradients(self):
+        profile = dict(self.profile, ordinary_tokens=1)
+        batch = collate_tracks([_sample(2, [True, True], [True, True])])
+        model = build_model(profile).train()
+
+        torch.manual_seed(2718)
+        ordinary = model(batch, mode="ordinary")
+        ordinary.square().mean().backward()
+        ordinary_grad = {
+            name: parameter.grad.detach().clone()
+            for name, parameter in model.named_parameters()
+            if name in {"rgb.seed", "lidar.seed", "fusion.weight", "head.weight"}
+        }
+
+        model.zero_grad(set_to_none=True)
+        torch.manual_seed(2718)
+        recomputed = model(batch, mode="recompute")
+        recomputed.square().mean().backward()
+        torch.testing.assert_close(recomputed, ordinary, rtol=1e-6, atol=1e-7)
+        for name, expected in ordinary_grad.items():
+            torch.testing.assert_close(dict(model.named_parameters())[name].grad, expected,
+                                       rtol=2e-5, atol=2e-7)
 
     def test_forward_handles_missing_modalities_padding_and_execution_profiles(self):
         torch.manual_seed(7)

@@ -27,4 +27,17 @@ uv run --no-project --python "$gpu_python" python -u scripts/predict.py \
 
 For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a fresh output directory. Inference streams sequences from the native Euro-PVI package, encodes the RGB crops and LiDAR sweeps, and applies the original ROAD head and normalization to complete tracks. The full run writes four-state predictions and the zero-fit results for both label sets on the five paper folds.
 
+## Train from prepared source data
+
+Set the source paths in `paths.toml` using [the example](paths.example.toml) and the [source inputs](DATA.md#source-training-inputs). Use `--smoke` for one optimizer update and bounded validation. Omit it for a full training run.
+
+```bash
+export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --no-project --python "$gpu_python" python scripts/prepare.py --paths paths.toml --source road-waymo
+uv run --no-project --python "$gpu_python" python -u scripts/train.py \
+  --paths paths.toml --source road-waymo --output outputs/road-smoke --smoke
+```
+
+The preparation check verifies the frozen manifests and split counts without writing a cache. Use `--source loki` or `--source joint` for the other training populations. Joint training balances ROAD and LOKI within every update and gives both validation sets equal weight. Single-source ablations use `--inputs track`, `track-rgb`, or `track-lidar`. Use `--temporal framewise` for the full-input framewise comparison. The trainer saves the earliest minimum-CE weights in `best-ce.pt`, plus `best.pt` for validation macro-F1 and `last.pt`. The paper selects `best-ce.pt` and uses validation macro-F1 for early stopping.
+
 [Data and input layout](DATA.md)

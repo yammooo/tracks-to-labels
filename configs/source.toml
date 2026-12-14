@@ -1,0 +1,47 @@
+[training]
+seed = 0
+batch_tracks = 64
+epochs = 100
+patience = 15
+warmup_epochs = 3
+clip_norm = 1.0
+
+[training.optimizer]
+lr = 0.0003
+weight_decay = 0.0001
+betas = [0.9, 0.999]
+eps = 0.00000001
+
+[road-waymo]
+microbatch_tracks = 2
+prefetch = 2
+aalto_allocator_cap = true
+
+[road-waymo.profile]
+frame_chunk = 8
+frame_tokens = 262144
+ordinary_tokens = 3274888
+fold_single_query = true
+sort_frames_by_tokens = true
+
+[loki]
+microbatch_tracks = 1
+microbatch_tracks_without_lidar = 4
+prefetch = 1
+
+[loki.profile]
+frame_chunk = 2
+frame_tokens = 65536
+ordinary_tokens = 65536
+
+[joint]
+microbatch_tracks = 2
+prefetch = 4
+aalto_allocator_cap = true
+
+[joint.profile]
+frame_chunk = 8
+frame_tokens = 262144
+ordinary_tokens = 3274888
+fold_single_query = true
+sort_frames_by_tokens = true

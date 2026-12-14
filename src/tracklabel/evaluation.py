@@ -14,6 +14,16 @@ ERROR_TARGET = 0.05
 TARGET_COVERAGE = 0.60
 
 
+def save_predictions(path, tracks):
+    """Write complete unpadded prediction timelines to the replay archive format."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = ("logits", "targets", "gt_valid", *(key for key in tracks[0] if key.startswith("source_")))
+    arrays = {field: np.concatenate([track[field] for track in tracks]) for field in fields}
+    offsets = np.cumsum([0] + [len(track["targets"]) for track in tracks])
+    metadata = [{key: value for key, value in track.items() if key not in fields} for track in tracks]
+    np.savez_compressed(path, offsets=offsets, metadata=np.array(json.dumps(metadata)), **arrays)
+
+
 def load_predictions(path: Path) -> list[dict]:
     """Load one pickle-free archive written by the project prediction saver."""
     path = Path(path)

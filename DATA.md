@@ -32,6 +32,19 @@ The frozen encoders run in a separate CUDA environment. The verified Aalto envir
 | DINOv3 ViT-B/16 | Code revision [6876159](https://github.com/facebookresearch/dinov3/tree/6876159a11b4df116f30f667f8c9888617df0751) and the official `dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth`. |
 | Tiny-Utonia | Code revision [de1f9de](https://github.com/Pointcept/Utonia/tree/de1f9deef4ee65e508d74347f8d0eb848d878abb) and the `utonia_tiny.pth` [weight revision 9457f02](https://huggingface.co/Pointcept/Utonia/tree/9457f025e36c7001ee962a542f0d27a5b600e1e7). |
 
+## Source training inputs
+
+Each source uses four paths. The original source preparation records refer to them by experiment number.
+
+| Key | Expected path and contents |
+|---|---|
+| `collection` | E001 prepared tracks at `reader-preparation/<source>/`. Contains `manifest.json` and `tracks/*.npz` with kinematics and native annotations on the 5 Hz grid. |
+| `setup` | E001 `data-setup/<source>/setup.json` with frozen grouped splits, train normalization, and verified annotation overrides. |
+| `bbox` | E001b `bbox-native/<source>/` with its manifest and aligned native 2D-box tracks. |
+| `cache` | Complete E005 spatial cache with `manifest.json`, `tracks.json`, `scenes/`, and `arrays/`. The reader uses memory mapping and keeps the original per-token inside-3D-box flag on source data. |
+
+Use the prepared train/validation populations of 4,380/1,110 ROAD tracks and 8,574/1,861 LOKI tracks. The [training recipe](configs/source.toml) fixes the optimizer, warmup, stopping, and microbatch profiles. On Aalto the original spatial array payloads were about 288 GB for ROAD and 225 GB for LOKI, excluding native data. The companion reads these existing caches in place. The research workspace documents the [track preparation](https://github.com/yammooo/pedestrian-behavior-labeling/blob/f35c0500e4a196ac49892509b51f7f53d9665178/README.md#e001-saved-tracks-to-batches), [native box extension](https://github.com/yammooo/pedestrian-behavior-labeling/blob/f35c0500e4a196ac49892509b51f7f53d9665178/README.md#e001b-bbox-extension), and raw cache builds for [LOKI](https://github.com/yammooo/pedestrian-behavior-labeling/blob/f35c0500e4a196ac49892509b51f7f53d9665178/README.md#e005-spatial-feature-preparation) and [ROAD](https://github.com/yammooo/pedestrian-behavior-labeling/blob/f35c0500e4a196ac49892509b51f7f53d9665178/README.md#e005-road-waymo-cache-and-training-check).
+
 ## Datasets used in the paper
 
 | Dataset | Files used in the experiments |

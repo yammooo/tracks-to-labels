@@ -11,6 +11,7 @@ import tomllib
 import numpy as np
 
 from .budgets import evaluate_model_budget
+from .evaluation import save_predictions
 
 
 MODEL = "road-full-e11"
@@ -39,15 +40,6 @@ def fold_groups(path):
                     raise ValueError(f"Sequence appears twice in the fold plan: {sequence}")
                 by_sequence[sequence] = group
     return folds, by_sequence
-
-
-def save_predictions(path, tracks):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fields = ("logits", "targets", "gt_valid", "source_rgb_valid", "source_lidar_valid")
-    arrays = {field: np.concatenate([track[field] for track in tracks]) for field in fields}
-    offsets = np.cumsum([0] + [len(track["targets"]) for track in tracks])
-    metadata = [{key: value for key, value in track.items() if key not in fields} for track in tracks]
-    np.savez_compressed(path, offsets=offsets, metadata=np.array(json.dumps(metadata)), **arrays)
 
 
 def save_fold_results(output, rows, folds):
