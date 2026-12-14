@@ -15,6 +15,20 @@ Choose an empty output directory. Use `budgets` or `timing` in place of `all` to
 
 The replay writes `figure-2.pdf`, `budget-metrics.csv`, `cutoff-metrics.csv`, `timing-observed.csv`, and `timing-projection.csv` alongside the fold metrics and unrounded JSON results.
 
+## Refit the Euro-PVI classifiers
+
+Use the [frozen embedding and split artifacts](DATA.md#head-fitting-inputs) to run all 60 main CPU fits. Only the linear classifiers are optimized. Validation selects the earliest minimum-CE head per fold, with the original head eligible at update zero.
+
+```bash
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+uv run --locked --extra head-fit python -u scripts/adapt.py \
+  --features-manifest /path/to/extraction/manifest.json \
+  --fold-plan /path/to/protocol/fold-plan.json --budget-reference /path/to/protocol \
+  --qwen-report /path/to/qwen-report.json --output outputs/head-fits
+```
+
+Each fit saves its weights, selection history, and validation and evaluation predictions. The runner also writes the original-head predictions and the ROAD–LOKI probability ensemble. With `--qwen-report`, `outputs/head-fits/replay/` contains the budget figure and empirical cutoff table.
+
 ## Run the ROAD checkpoint on Euro-PVI
 
 Fill in `paths.toml` using [the example](paths.example.toml) and the [GPU dependencies](DATA.md#road-checkpoint-inputs). Set `gpu_python` to the Python executable in the GPU environment.

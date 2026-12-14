@@ -37,11 +37,14 @@ def load_predictions(path: Path) -> list[dict]:
         valid = archive["gt_valid"]
         offsets = archive["offsets"]
         metadata = json.loads(str(archive["metadata"]))
+        source_flags = {key: archive[key] for key in archive.files if key.startswith("source_")}
 
     if logits.ndim != 2 or logits.shape[1] != 4:
         raise ValueError(f"{path} must contain four-state logits")
     if targets.ndim != 1 or valid.shape != targets.shape or len(logits) != len(targets):
         raise ValueError(f"{path} has inconsistent timeline arrays")
+    if any(values.shape != targets.shape for values in source_flags.values()):
+        raise ValueError(f"{path} has source flags on a different timeline")
     if offsets.ndim != 1 or len(offsets) != len(metadata) + 1:
         raise ValueError(f"{path} has invalid track offsets")
     if offsets[0] != 0 or offsets[-1] != len(targets) or (np.diff(offsets) < 0).any():
@@ -56,6 +59,7 @@ def load_predictions(path: Path) -> list[dict]:
         row["logits"] = logits[start:end].astype(np.float64, copy=False)
         row["targets"] = targets[start:end].astype(np.int64, copy=False)
         row["gt_valid"] = valid[start:end].astype(bool, copy=False)
+        row.update({key: value[start:end] for key, value in source_flags.items()})
         rows.append(row)
     validate_tracks(rows)
     return rows

@@ -21,6 +21,12 @@ replay-bundle/
 
 Access to per-track evaluation artifacts is subject to the dataset and annotation release terms. The repository contains the replay code.
 
+## Head-fitting inputs
+
+Supply the Euro-PVI extraction `manifest.json` with the three paper keys `road-full-e11`, `loki-full-e8`, and `joint-plain-e6`. Each entry points to its original source checkpoint and three pickle-free embedding archives. The archives store aligned 128-D post-normalization features, original logits, reference labels, valid slots, and track and recording IDs. Keep the archives produced by the frozen model with the same checkpoint and source normalization. The three historical archive partitions together contain all 1,000 tracks. The fit, validation, and evaluation sets for each rotation come from the five-fold plan.
+
+The protocol directory contains `fold-plan.json` with the 100-track subsets, and `fold-00/subset-plans.json` through `fold-04/subset-plans.json` with the nested 25-, 50-, and 250-track subsets. Each rotation uses 200 additional labeled development tracks for checkpoint selection and cutoff calibration. The Qwen evaluation JSON is used for the figure's baseline lines. Fit runs use CPU PyTorch. The frozen RGB and LiDAR encoders are only needed when generating embeddings.
+
 ## ROAD checkpoint inputs
 
 Use the native Euro-PVI behavior-label package, the paper's five-fold plan, and the original ROAD epoch-11 checkpoint with its stored normalization. The [inference config](configs/road-euro-pvi.toml) pins the checkpoint hash, fold-plan hash, and readout profile.
