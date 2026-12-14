@@ -149,6 +149,8 @@ def _same_population(reference: list[dict], candidate: list[dict], context: str)
         raise ValueError(f"Euro-PVI track population differs: {context}")
     for left, right in zip(reference, candidate, strict=True):
         if (left["group"] != right["group"]
+                or ("archive" in left) != ("archive" in right)
+                or ("archive" in left and left["archive"] != right["archive"])
                 or not np.array_equal(left["targets"], right["targets"])
                 or not np.array_equal(left["gt_valid"], right["gt_valid"])
                 or left["features"].shape[0] != right["features"].shape[0]):
