@@ -33,7 +33,7 @@ Set the source paths in `paths.toml` using [the example](paths.example.toml) and
 
 ```bash
 export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-uv run --no-project --python "$gpu_python" python scripts/prepare.py --paths paths.toml --source road-waymo
+uv run --locked python scripts/prepare.py --paths paths.toml --source road-waymo
 uv run --no-project --python "$gpu_python" python -u scripts/train.py \
   --paths paths.toml --source road-waymo --output outputs/road-smoke --smoke
 ```

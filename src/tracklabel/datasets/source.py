@@ -14,7 +14,6 @@ from pathlib import Path
 import tomllib
 
 import numpy as np
-import torch
 
 from ..features import bbox_inputs, normalize, physical_features, relative_xyz, rgb_tokens
 
@@ -334,6 +333,8 @@ class SourceTracks:
 
         # Retain exact eligible setup order and check it against both extensions.
         eligible = [entry for entry in self.setup["tracks"] if not entry["exclusions"]]
+        if any(self.setup["groups"].get(entry["group"]) != entry["split"] for entry in eligible):
+            raise ValueError("Frozen E001 group/split assignment mismatch")
         bbox_entries = {entry["locator"]: entry for entry in self.bbox_record["tracks"]}
         if len(bbox_entries) != len(self.bbox_record["tracks"]):
             raise ValueError("Duplicate E001b bbox track locator")
@@ -376,6 +377,8 @@ class SourceTracks:
         return len(self.entries)
 
     def __getitem__(self, index):
+        import torch
+
         if self._closed:
             raise RuntimeError("SourceTracks is closed")
         entry = self.entries[index]

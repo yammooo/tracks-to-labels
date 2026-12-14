@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
-import torch
 
 
 RGB_MEAN = np.array([.485, .456, .406], dtype=np.float32)
@@ -59,6 +58,8 @@ def square_crop(image, box, *, expansion=1.5, output_size=256):
 
 
 def normalized_crop(pixels):
+    import torch
+
     return torch.from_numpy(((pixels - RGB_MEAN) / RGB_STD).transpose(2, 0, 1).copy())
 
 

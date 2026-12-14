@@ -8,7 +8,6 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-import torch
 from PIL import Image
 
 from ..features import (DINO_BATCH, bbox_inputs, box_geometry, normalize, normalized_crop,
@@ -130,6 +129,8 @@ class EuroPVIAdapter:
         return {"sequence_id": sequence_id, "annotation_path": annotation_path, "frames": frames, "tracks": tracks}
 
     def encode_sequence(self, sequence, dino, tiny, device="cuda"):
+        import torch
+
         """Encode each native frame once and assemble track-level feature records."""
         tracks = sequence["tracks"]
         by_frame = defaultdict(list)
@@ -288,6 +289,8 @@ class EuroPVIAdapter:
 
 def sample_for(record, normalization):
     """Materialize one record as the standalone model's CPU sample."""
+    import torch
+
     baseline = normalize(record["baseline_values"], record["baseline_flags"], normalization["baseline"])
     bbox = bbox_inputs(record["bbox"], normalization["bbox"])
     geometry = torch.from_numpy(np.concatenate((baseline, bbox), axis=1).astype(np.float32))
