@@ -1,0 +1,310 @@
+"""Frozen-feature E005 full-multimodal BiLSTM classifier."""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+from torch.nn.attention import SDPBackend, sdpa_kernel
+from torch.nn.utils.rnn import pad_sequence, pack_padded_sequence, pad_packed_sequence
+
+
+def _frame_chunks(counts: list[int], max_frames: int, max_padded_tokens: int,
+                  *, sort_by_size: bool = False):
+    chunk, maximum = [], 0
+    order = range(len(counts))
+    if sort_by_size:
+        order = sorted(order, key=counts.__getitem__, reverse=True)
+    for index in order:
+        count = counts[index]
+        if not count:
+            continue
+        if count > max_padded_tokens:
+            raise ValueError("Single spatial frame exceeds calibrated token ceiling")
+        next_maximum = max(maximum, count)
+        if chunk and (len(chunk) == max_frames or (len(chunk) + 1) * next_maximum > max_padded_tokens):
+            yield chunk
+            chunk, maximum = [], 0
+        chunk.append(index)
+        maximum = max(maximum, count)
+    if chunk:
+        yield chunk
+
+
+class BiLSTMTemporalBlock(nn.Module):
+    """E002f packed BiLSTM temporal block used by the E005 checkpoint."""
+
+    def __init__(self, dropout: float = .1):
+        super().__init__()
+        self.lstm = nn.LSTM(128, 96, num_layers=1, batch_first=True, bidirectional=True)
+        self.dropout = nn.Dropout(dropout)
+        self.projection = nn.Linear(192, 128)
+
+    def forward(self, x: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+        lengths = valid.sum(-1)
+        expected = torch.arange(x.shape[1], device=x.device)[None, :] < lengths[:, None]
+        if (lengths <= 0).any() or not torch.equal(valid, expected):
+            raise ValueError("BiLSTM requires nonempty contiguous complete-track masks")
+        packed = pack_padded_sequence(x, lengths.detach().cpu(), batch_first=True, enforce_sorted=False)
+        encoded, _ = self.lstm(packed)
+        encoded, _ = pad_packed_sequence(encoded, batch_first=True, total_length=x.shape[1])
+        encoded = self.projection(self.dropout(encoded))
+        return encoded.masked_fill(~valid[..., None], 0.)
+
+
+class SpatialReadout(nn.Module):
+    """E005 one-query, four-head attention over a frame's projected tokens."""
+
+    def __init__(self, *, folded_attention: bool = False):
+        super().__init__()
+        self.folded_attention = folded_attention
+        self.seed = nn.Parameter(torch.randn(1, 128) * .02)
+        self.seed_norm = nn.LayerNorm(128)
+        self.q = nn.Linear(128, 128, bias=False)
+        self.k = nn.Linear(128, 128, bias=False)
+        self.v = nn.Linear(128, 128, bias=False)
+        self.out = nn.Linear(128, 128, bias=False)
+        self.norm_ffn = nn.LayerNorm(128)
+        self.ffn = nn.Sequential(nn.Linear(128, 512), nn.GELU(), nn.Dropout(.1), nn.Linear(512, 128))
+        self.dropout = nn.Dropout(.1)
+
+    def forward(self, frames: list[torch.Tensor], seed: torch.Tensor | None = None) -> torch.Tensor:
+        seed = self.seed if seed is None else seed
+        h = pad_sequence(frames, batch_first=True)
+        valid = torch.arange(h.shape[1], device=h.device)[None, :] < torch.tensor(
+            [len(frame) for frame in frames], device=h.device)[:, None]
+        b, n, _ = h.shape
+        query = self.q(self.seed_norm(seed))
+        if self.folded_attention:
+            # With one query, absorb K into Q; linear V commutes with weighted pooling.
+            q = torch.einsum("hd,hdw->hw", query.reshape(4, 32), self.k.weight.reshape(4, 32, 128)) * 32 ** -.5
+            scores = F.linear(h, q).transpose(1, 2)
+            weights = scores.masked_fill(~valid[:, None, :], float("-inf")).softmax(dim=-1)
+            pooled = F.dropout(weights, p=.1, training=self.training).bmm(h)
+            y = torch.einsum("bhw,hdw->bhd", pooled, self.v.weight.reshape(4, 32, 128))
+        else:
+            q = query.reshape(1, 1, 4, 32).transpose(1, 2).expand(b, -1, -1, -1)
+            k, v = (linear(h).reshape(b, n, 4, 32).transpose(1, 2) for linear in (self.k, self.v))
+            with sdpa_kernel(SDPBackend.MATH):
+                y = F.scaled_dot_product_attention(q, k, v, attn_mask=valid[:, None, None, :],
+                    dropout_p=.1 if self.training else 0.).transpose(1, 2)
+        u = seed + self.dropout(self.out(y.reshape(b, 128)))
+        return u + self.dropout(self.ffn(self.norm_ffn(u)))
+
+
+class RGBPatchReadout(SpatialReadout):
+    def __init__(self, *, folded_attention: bool = False):
+        super().__init__(folded_attention=folded_attention)
+        self.feature_norm = nn.LayerNorm(768)
+        self.project = nn.Linear(772, 128)
+        self.token_norm = nn.LayerNorm(128)
+
+    def project_frames(self, frames: list[torch.Tensor]) -> list[torch.Tensor]:
+        joined = torch.cat(frames)
+        x = torch.cat((self.feature_norm(joined[:, :768]), joined[:, 768:]), -1)
+        projected = self.token_norm(self.project(x))
+        return list(projected.split([len(frame) for frame in frames]))
+
+
+class UtoniaReadout(SpatialReadout):
+    def __init__(self, *, folded_attention: bool = False):
+        super().__init__(folded_attention=folded_attention)
+        self.stage3_norm = nn.LayerNorm(72)
+        self.stage5_norm = nn.LayerNorm(216)
+        self.stage3 = nn.Linear(77, 128)
+        self.stage5 = nn.Linear(221, 128)
+        self.level = nn.Parameter(torch.randn(2, 128) * .02)
+        self.token_norm = nn.LayerNorm(128)
+
+    def project_frames(self, stage3: list[torch.Tensor], stage5: list[torch.Tensor]) -> list[torch.Tensor]:
+        frames = []
+        for x3, x5 in zip(stage3, stage5, strict=True):
+            h3 = self.stage3(torch.cat((self.stage3_norm(x3[:, :72]), x3[:, 72:]), -1)) + self.level[0]
+            h5 = self.stage5(torch.cat((self.stage5_norm(x5[:, :216]), x5[:, 216:]), -1)) + self.level[1]
+            frames.append(self.token_norm(torch.cat((h3, h5), 0)))
+        return frames
+
+    def project_packed(self, stage3: list[torch.Tensor], stage5: list[torch.Tensor],
+                       device: torch.device) -> list[torch.Tensor]:
+        x3, x5 = (torch.cat(frames).to(device=device, dtype=torch.float32) for frames in (stage3, stage5))
+        projected, = self.project_frames([x3], [x5])
+        level3, level5 = projected.split((len(x3), len(x5)))
+        h3 = level3.split([len(frame) for frame in stage3])
+        h5 = level5.split([len(frame) for frame in stage5])
+        return [torch.cat((a, b)) for a, b in zip(h3, h5, strict=True)]
+
+
+class E005Model(nn.Module):
+    """Full E005 input-to-logit path for the `g-rgb-utonia` BiLSTM checkpoint."""
+
+    def __init__(self, profile: dict):
+        super().__init__()
+        if (not isinstance(profile, dict) or profile.get("frame_chunk", 0) < 1
+                or profile.get("frame_tokens", 0) < 1 or profile.get("ordinary_tokens", 0) < 1):
+            raise ValueError("Expected positive frame_chunk, frame_tokens and ordinary_tokens profile limits")
+        self.profile = dict(profile)
+        folded = profile.get("fold_single_query", False)
+        packed = profile.get("pack_lidar_projection", False)
+        sorted_frames = profile.get("sort_frames_by_tokens", False)
+        if any(type(value) is not bool for value in (folded, packed, sorted_frames)):
+            raise ValueError("Spatial execution flags must be booleans")
+        self.pack_lidar_projection = packed
+        self.sort_frames_by_tokens = sorted_frames
+
+        self.geometry = nn.Sequential(nn.Linear(20, 64), nn.GELU(), nn.Linear(64, 64), nn.GELU())
+        self.geometry_norm = nn.LayerNorm(64)
+        self.rgb = RGBPatchReadout(folded_attention=folded)
+        self.rgb_norm = nn.LayerNorm(128)
+        self.rgb_branch_dropout = nn.Dropout1d(.5)
+        self.lidar = UtoniaReadout(folded_attention=folded)
+        self.lidar_norm = nn.LayerNorm(128)
+        self.fusion = nn.Linear(323, 128)
+        self.temporal = BiLSTMTemporalBlock(.1)
+        self.final_norm = nn.LayerNorm(128)
+        self.head = nn.Linear(128, 4)
+
+    def _chunks(self, counts: list[int]):
+        return _frame_chunks(counts, self.profile["frame_chunk"], self.profile["frame_tokens"],
+                             sort_by_size=self.sort_frames_by_tokens)
+
+    def _readout(self, module: SpatialReadout, counts: list[int], inputs, project) -> torch.Tensor:
+        device = self.head.weight.device
+        result = self.head.weight.new_zeros((len(counts), 128))
+        for indices in self._chunks(counts):
+            projected = project(indices, inputs(indices))
+            descriptor = module(projected, module.seed)
+            result = result.index_copy(0, torch.tensor(indices, device=device), descriptor)
+        return result
+
+    def _project_lidar(self, values: list[torch.Tensor], device: torch.device) -> list[torch.Tensor]:
+        stage3, stage5 = values[::2], values[1::2]
+        if self.pack_lidar_projection:
+            return self.lidar.project_packed(stage3, stage5, device)
+        return self.lidar.project_frames(
+            [x.to(device=device, dtype=torch.float32) for x in stage3],
+            [x.to(device=device, dtype=torch.float32) for x in stage5])
+
+    @staticmethod
+    def _check_tokens(frames: list[torch.Tensor], width: int, valid: list[bool], *,
+                      patch: bool = False, allow_empty: bool = False) -> None:
+        if len(frames) != len(valid):
+            raise ValueError("Spatial token slots do not match temporal padding")
+        for tokens, present in zip(frames, valid, strict=True):
+            if (not isinstance(tokens, torch.Tensor) or tokens.device.type != "cpu" or tokens.ndim != 2
+                    or tokens.shape[1] != width or tokens.dtype not in (torch.float16, torch.float32)):
+                raise ValueError("Invalid cached spatial tokens")
+            if ((not present and tokens.shape[0] > 0) or (present and tokens.shape[0] == 0 and not allow_empty)
+                    or (patch and present and tokens.shape[0] != 256)):
+                raise ValueError("Spatial validity flags and token sets disagree")
+
+    def forward(self, batch: dict[str, object]) -> torch.Tensor:
+        device = self.head.weight.device
+        geometry, flags = (batch[key].to(device=device, dtype=torch.float32) for key in ("geometry", "flags"))
+        lengths = batch["lengths"]
+        if (geometry.ndim != 3 or geometry.shape[-1] != 20 or geometry.shape[0] == 0
+                or lengths.device.type != "cpu" or lengths.dtype != torch.int64
+                or lengths.shape != (geometry.shape[0],)):
+            raise ValueError("Invalid geometry/lengths shapes")
+        b, t, _ = geometry.shape
+        if flags.shape != (b, t, 3):
+            raise ValueError("Expected three E005 validity flags per timestep")
+        if (lengths <= 0).any() or (lengths > t).any():
+            raise ValueError("Invalid complete-track lengths")
+        valid = torch.arange(t, device=device)[None, :] < lengths.to(device)[:, None]
+        if (not torch.isfinite(geometry[valid]).all() or not torch.isfinite(flags[valid]).all()
+                or not ((flags[valid] == 0) | (flags[valid] == 1)).all()):
+            raise ValueError("Nonfinite features or invalid branch flags")
+        geometry = geometry.masked_fill(~valid[..., None], 0.)
+        flags = flags.masked_fill(~valid[..., None], 0.)
+        g = self.geometry_norm(self.geometry(geometry)) * flags[..., :1]
+
+        rgb_frames = batch["rgb_frames"]
+        rgb_valid = (flags[..., 1].bool() & valid).reshape(-1).tolist()
+        self._check_tokens(rgb_frames, 772, rgb_valid, patch=True)
+        rgb_counts = [len(x) for x in rgb_frames]
+        rgb = self._readout(self.rgb, rgb_counts,
+            lambda indices: [rgb_frames[i] for i in indices],
+            lambda _indices, frames: self.rgb.project_frames(
+                [frame.to(device=device, dtype=torch.float32) for frame in frames]))
+        rgb = self.rgb_norm(rgb.reshape(b, t, 128))
+        rgb = self.rgb_branch_dropout(rgb.transpose(1, 2)).transpose(1, 2) * flags[..., 1:2]
+
+        stage3, stage5 = batch["lidar_levels"]
+        lidar_valid = (flags[..., 2].bool() & valid).reshape(-1).tolist()
+        self._check_tokens(stage3, 77, lidar_valid, allow_empty=True)
+        self._check_tokens(stage5, 221, lidar_valid, allow_empty=True)
+        lidar_counts = [len(x) + len(y) for x, y in zip(stage3, stage5, strict=True)]
+        if any(present and count == 0 for present, count in zip(lidar_valid, lidar_counts, strict=True)):
+            raise ValueError("LiDAR validity flags and token levels disagree")
+        lidar = self._readout(self.lidar, lidar_counts,
+            lambda indices: [value for i in indices for value in (stage3[i], stage5[i])],
+            lambda _indices, values: self._project_lidar(values, device))
+        lidar = self.lidar_norm(lidar.reshape(b, t, 128)) * flags[..., 2:3]
+
+        fused = self.fusion(torch.cat((g, rgb, lidar, flags), -1))
+        encoded = self.temporal(fused, valid)
+        return self.head(self.final_norm(encoded)).masked_fill(~valid[..., None], 0.)
+
+
+def build_model(profile: dict) -> E005Model:
+    """Construct the full multimodal E005 model; caller loads weights and sets eval mode."""
+    return E005Model(profile)
+
+
+def collate_tracks(samples: list[dict]) -> dict[str, object]:
+    """Pad complete tracks and flatten cached spatial tokens in batch/time order."""
+    if not samples:
+        raise ValueError("Cannot collate an empty track batch")
+    required = {"geometry", "flags", "rgb_frames", "lidar_levels"}
+    if any(not required.issubset(sample) for sample in samples):
+        raise ValueError(f"Each sample must provide {sorted(required)}")
+    lengths = torch.tensor([len(sample["geometry"]) for sample in samples], dtype=torch.int64)
+    if (lengths <= 0).any():
+        raise ValueError("Tracks must be nonempty")
+    for sample, length in zip(samples, lengths.tolist(), strict=True):
+        if sample["geometry"].shape != (length, 20) or sample["flags"].shape != (length, 3):
+            raise ValueError("Geometry/flags do not match track length")
+        if len(sample["rgb_frames"]) != length or len(sample["lidar_levels"]) != 2:
+            raise ValueError("Cached spatial frames do not match track length")
+        if any(len(level) != length for level in sample["lidar_levels"]):
+            raise ValueError("LiDAR token levels do not match track length")
+
+    t = int(lengths.max())
+    batch = {
+        "geometry": pad_sequence([sample["geometry"].float() for sample in samples], batch_first=True),
+        "flags": pad_sequence([sample["flags"].float() for sample in samples], batch_first=True),
+        "lengths": lengths,
+        "padding_mask": torch.arange(t)[None, :] >= lengths[:, None],
+    }
+    has_targets = ["targets" in sample for sample in samples]
+    if any(has_targets) and not all(has_targets):
+        raise ValueError("Targets must be present for every sample or none")
+    if all(has_targets):
+        if any(sample["targets"].shape != (length,) for sample, length in zip(samples, lengths.tolist(), strict=True)):
+            raise ValueError("Targets do not match track lengths")
+        batch["targets"] = pad_sequence([sample["targets"].long() for sample in samples],
+                                        batch_first=True, padding_value=-100)
+    has_valid = ["gt_valid" in sample for sample in samples]
+    if any(has_valid) and not all(has_valid):
+        raise ValueError("Ground-truth validity must be present for every sample or none")
+    if all(has_valid):
+        if any(sample["gt_valid"].shape != (length,) for sample, length in zip(samples, lengths.tolist(), strict=True)):
+            raise ValueError("Ground-truth validity does not match track lengths")
+        batch["gt_valid"] = pad_sequence([sample["gt_valid"].bool() for sample in samples],
+                                         batch_first=True, padding_value=False)
+
+    empty_rgb = torch.zeros((0, 772), dtype=samples[0]["rgb_frames"][0].dtype)
+    batch["rgb_frames"] = [frame for sample, length in zip(samples, lengths.tolist(), strict=True)
+                           for frame in sample["rgb_frames"] + [empty_rgb] * (t - length)]
+    empty3 = torch.zeros((0, 77), dtype=samples[0]["lidar_levels"][0][0].dtype)
+    empty5 = torch.zeros((0, 221), dtype=samples[0]["lidar_levels"][1][0].dtype)
+    batch["lidar_levels"] = tuple([
+        frame for sample, length in zip(samples, lengths.tolist(), strict=True)
+        for frame in sample["lidar_levels"][level] + [empty3 if level == 0 else empty5] * (t - length)
+    ] for level in range(2))
+
+    for source, target in (("locator", "locators"), ("archive", "archives"),
+                           ("prediction_metadata", "prediction_metadata"), ("metadata", "metadata")):
+        if any(source in sample for sample in samples):
+            batch[target] = [sample.get(source) for sample in samples]
+    return batch

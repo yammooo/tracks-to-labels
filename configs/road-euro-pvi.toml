@@ -1,0 +1,17 @@
+[checkpoint]
+epoch = 11
+sha256 = "ea6ca8f191063a6674ba03d526a6543e4aaeebf0620fa0ea89d593b7e5b42531"
+
+[evaluation]
+fold_plan_sha256 = "41486373e973abb01d4d4ce424bb49f9cfa8ad5a8f8969b3be28e3abd6afd1d9"
+
+[inference]
+batch_tracks = 2
+seed = 0
+
+[profile]
+frame_chunk = 8
+frame_tokens = 262144
+ordinary_tokens = 3274888
+fold_single_query = true
+sort_frames_by_tokens = true

@@ -21,6 +21,17 @@ replay-bundle/
 
 Access to per-track evaluation artifacts is subject to the dataset and annotation release terms. The repository contains the replay code.
 
+## ROAD checkpoint inputs
+
+Use the native Euro-PVI behavior-label package, the paper's five-fold plan, and the original ROAD epoch-11 checkpoint with its stored normalization. The [inference config](configs/road-euro-pvi.toml) pins the checkpoint hash, fold-plan hash, and readout profile.
+
+The frozen encoders run in a separate CUDA environment. The verified Aalto environment uses Python 3.11, PyTorch 2.7.1 + CUDA 12.6, torchvision 0.22.1, NumPy 2.4.6, Pillow 12.3.0, FlashAttention 2.7.4.post1, `spconv-cu126` 2.3.8, and `torch-scatter` 2.1.2 built for PyTorch 2.7 and CUDA 12.6. Use the pinned upstream encoder code and dependencies with the official DINOv3 ViT-B/16 LVD-1689M `.pth` and Tiny-Utonia weights.
+
+| Encoder | Pinned code and weights |
+|---|---|
+| DINOv3 ViT-B/16 | Code revision [6876159](https://github.com/facebookresearch/dinov3/tree/6876159a11b4df116f30f667f8c9888617df0751) and the official `dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth`. |
+| Tiny-Utonia | Code revision [de1f9de](https://github.com/Pointcept/Utonia/tree/de1f9deef4ee65e508d74347f8d0eb848d878abb) and the `utonia_tiny.pth` [weight revision 9457f02](https://huggingface.co/Pointcept/Utonia/tree/9457f025e36c7001ee962a542f0d27a5b600e1e7). |
+
 ## Datasets used in the paper
 
 | Dataset | Files used in the experiments |

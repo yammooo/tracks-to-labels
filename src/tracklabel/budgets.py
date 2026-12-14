@@ -79,7 +79,7 @@ def _fold_row(fold: int, result: dict, label_name: str, model: str, budget: int)
     }
 
 
-def _evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool) -> dict:
+def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool) -> dict:
     name = "binary" if binary else "four_state"
     fold_results = []
     pooled_tracks = []
@@ -229,7 +229,7 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
     for model, *_ in MODELS:
         for budget in BUDGETS:
             for binary in (False, True):
-                result = _evaluate_model_budget(loaded, model, budget, binary=binary)
+                result = evaluate_model_budget(loaded, model, budget, binary=binary)
                 results.append(result)
                 folds.extend(result["folds"])
 
