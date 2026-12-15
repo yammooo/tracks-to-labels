@@ -17,6 +17,7 @@ from ..features import (DINO_BATCH, bbox_inputs, box_geometry, normalize, normal
 
 IMAGE_SIZE = (1280, 806)
 BOX_SOURCE = {"mask": 1, "seg": 2, "estimate": 3}
+BOX_FIELDS = ("bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1")
 CLASS_ID = {"moving": 0, "stopped": 1, "waiting to cross": 2, "crossing": 3}
 EMPTY_RGB = np.zeros((0, 772), dtype=np.float16)
 EMPTY_STAGE3 = np.zeros((0, 77), dtype=np.float16)
@@ -49,7 +50,7 @@ def _box_row(row):
     if row is None or row.get("bbox_src") not in BOX_SOURCE:
         return None
     try:
-        pixels = np.array([float(row[k]) for k in ("bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1")])
+        pixels = np.array([float(row[k]) for k in BOX_FIELDS])
     except (TypeError, ValueError):
         return None
     if not np.isfinite(pixels).all() or pixels[2] <= pixels[0] or pixels[3] <= pixels[1]:
@@ -78,11 +79,23 @@ def _lidar_tokens(stage, center, world_from_native, anchor, width):
 class EuroPVIAdapter:
     """Read/index native labels and encode each sequence's sweeps/crops once."""
 
-    def __init__(self, root):
+    def __init__(self, root, protocol=None):
         self.root = Path(root).resolve()
+        self.native = None
+        labels_path = self.root / "labels/frames.csv"
+        if protocol is not None:
+            from .euro_pvi_native import NativeEuroPVI
+
+            protocol = Path(protocol)
+            labels_path = protocol / "reference-labels.csv"
+            self.native = NativeEuroPVI(self.root, protocol)
         grouped = defaultdict(lambda: defaultdict(list))
-        with (self.root / "labels" / "frames.csv").open(newline="") as source:
-            for row in csv.DictReader(source):
+        with labels_path.open(newline="") as source:
+            reader = csv.DictReader(source)
+            required = {"split", "seq", "inst_id", "frame", "label", "bbox_src", *BOX_FIELDS}
+            if required.difference(reader.fieldnames or ()):
+                raise ValueError(f"Expected Euro-PVI behavior labels and tracked boxes in {labels_path}")
+            for row in reader:
                 sequence = f'{row["split"]}/{int(row["seq"]):04d}'
                 grouped[sequence][str(row["inst_id"])].append(row)
         self._tracks = {sequence: tracks for sequence, tracks in grouped.items()}
@@ -90,21 +103,25 @@ class EuroPVIAdapter:
     def sequences(self):
         return iter(sorted(self._tracks))
 
+    def _load_frames(self, sequence_id):
+        if self.native is not None:
+            return self.native.load_raw_frames(sequence_id)
+        annotation_path = self.root / "sequences" / sequence_id / "annotations.json"
+        saved = json.loads(annotation_path.read_text())
+        frames = {int(frame["frame"]): frame | {"agents_by_id": {
+            str(int(agent["inst_id"])): agent for agent in frame.get("agents", [])}}
+            for frame in saved["frames"]}
+        if len(frames) != len(saved["frames"]):
+            raise ValueError(f"Repeated native frames in {sequence_id}")
+        return annotation_path, frames
+
     def load_sequence(self, sequence_id):
         """Load one native sequence and align each label track to its 5 Hz grid."""
         split, seq = sequence_id.split("/")
         sequence_id = f"{split}/{int(seq):04d}"
         if sequence_id not in self._tracks:
             raise KeyError(sequence_id)
-        annotation_path = self.root / "sequences" / sequence_id / "annotations.json"
-        saved = json.loads(annotation_path.read_text())
-        frames = {}
-        for frame in saved["frames"]:
-            key = int(frame["frame"])
-            frames[key] = frame | {"agents_by_id": {
-                str(int(agent["inst_id"])): agent for agent in frame.get("agents", [])}}
-        if len(frames) != len(saved["frames"]):
-            raise ValueError(f"Repeated native frames in {sequence_id}")
+        annotation_path, frames = self._load_frames(sequence_id)
         tracks = []
         for track_id, rows in sorted(self._tracks[sequence_id].items(), key=lambda item: int(item[0])):
             rows.sort(key=lambda row: int(row["frame"]))
@@ -184,7 +201,12 @@ class EuroPVIAdapter:
             lidar_path = next(iter(lidar_paths), None) or native.get("lidar")
             if not lidar_path:
                 continue
-            points = np.load(self.root / lidar_path, mmap_mode="r")
+            if self.native is not None:
+                from .euro_pvi_sensors import read_depth_points
+
+                points = read_depth_points(self.root / lidar_path)
+            else:
+                points = np.load(self.root / lidar_path, mmap_mode="r")
             if points.ndim != 2 or points.shape[1] != 5 or not np.isfinite(points).all():
                 raise ValueError(f"Expected finite Euro-PVI (N,5) camera sweep: {lidar_path}")
             native_points = np.zeros((len(points), 4), dtype=np.float32)

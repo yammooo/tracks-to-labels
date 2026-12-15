@@ -2,6 +2,21 @@
 
 Companion code for *From Tracks to Labels: Automatic Pedestrian Behavior Annotation Across Datasets*.
 
+## Evaluate Euro-PVI
+
+Extract the official Euro-PVI download. Get the paper's `euro-pvi-protocol` bundle, the three labeler checkpoints, and the pinned DINOv3 and Tiny-Utonia assets. Copy [paths.example.toml](paths.example.toml) to `paths.toml`. Set `euro_pvi` to the directory containing `raw_data/` and `traj_data/`, and `euro_pvi_protocol` to the extracted label bundle. [Data and encoder setup](DATA.md#euro-pvi-benchmark-inputs)
+
+Set up the [CUDA extractor environment](#set-up-the-gpu-environment) for `gpu_python`.
+
+```bash
+export PYTHONPATH="$PWD/src"
+uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
+  --paths paths.toml --config /path/to/euro-pvi-extract.toml \
+  --output outputs/euro-pvi --fit-heads
+```
+
+Use `euro-pvi-extract.toml` from the checkpoint bundle. The command reads RGB and depth in place, extracts all three original heads' predictions and embeddings, and runs the 60 CPU head fits. It writes the five-fold metrics and plot under `outputs/euro-pvi/head-fits/replay/`. For a quick GPU check, replace `--fit-heads` with `--sequences train/0067 train/0158 train/0339` and use a fresh output directory.
+
 ## Replay saved results on CPU
 
 The optional CPU replay regenerates the model curves from Figure 2, the empirical cutoff table, and the binary annotation timing table from saved evaluation inputs.
@@ -39,27 +54,29 @@ Each fit saves its weights, selection history, and validation and evaluation pre
 
 ## Run the ROAD checkpoint on Euro-PVI
 
-Fill in `paths.toml` using [the example](paths.example.toml) and the [GPU dependencies](DATA.md#road-checkpoint-inputs). Set `gpu_python` to the Python executable in the GPU environment.
+Use the same Euro-PVI paths as above and the ROAD checkpoint's `road-euro-pvi.toml`.
 
 ```bash
 export PYTHONPATH="$PWD/src"
 uv run --no-project --python "$gpu_python" python -u scripts/predict.py \
-  --paths paths.toml --output outputs/road-zero-fit
+  --paths paths.toml --config /path/to/road-euro-pvi.toml --output outputs/road-zero-fit
 ```
 
 For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a fresh output directory. Inference streams sequences from the native Euro-PVI package, encodes the RGB crops and LiDAR sweeps, and applies the original ROAD head and normalization to complete tracks. The full run writes four-state predictions and the zero-fit results for both label sets on the five paper folds.
 
-## Extract all Euro-PVI embeddings
+To save the three models' embeddings for separate CPU head fitting, run the extraction command above without `--fit-heads`, then pass its `manifest.json` to `scripts/adapt.py`.
 
-Set `road_checkpoint`, `loki_checkpoint`, and `joint_checkpoint` in `paths.toml` to the [three source checkpoints](DATA.md#head-fitting-inputs). The command encodes RGB and LiDAR once per sequence and uses each source checkpoint's own normalization. It saves the 128-D features and original logits for all three models.
+## Set up the GPU environment
+
+Use the pinned Python 3.11 CUDA requirements for the frozen encoders. Euro-PVI inference also reads native OpenEXR depth.
 
 ```bash
-export PYTHONPATH="$PWD/src"
-uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
-  --paths paths.toml --output outputs/euro-pvi-extraction
+uv venv --python 3.11 outputs/extractor-env
+gpu_python="$PWD/outputs/extractor-env/bin/python"
+curl -fL 'https://raw.githubusercontent.com/yammooo/pedestrian-behavior-labeling/f35c0500e4a196ac49892509b51f7f53d9665178/experiments/E002a-feature-feasibility/requirements.txt' \
+  -o outputs/extractor-requirements.txt
+uv pip install --python "$gpu_python" -r outputs/extractor-requirements.txt 'OpenEXR==3.4.4'
 ```
-
-Pass `outputs/euro-pvi-extraction/manifest.json` as `--features-manifest` to `scripts/adapt.py`. Use the same five-fold plan and saved budget subsets. A subset run with `--sequences` writes a partial bundle for inspection.
 
 ## Build source caches
 
@@ -81,14 +98,7 @@ uv run --locked --extra head-fit --extra road-index python scripts/build-source.
   --source both --paths paths.toml --workspace outputs/native
 ```
 
-Create the isolated Python 3.11 CUDA extractor environment from the pinned requirements, or set `gpu_python` to an [existing compatible Python](DATA.md#native-source-preparation-inputs).
-
-```bash
-uv venv --python 3.11 outputs/native/extractor-env
-gpu_python="$PWD/outputs/native/extractor-env/bin/python"
-uv pip install --python "$gpu_python" \
-  -r ../source-preparation-code/experiments/E002a-feature-feasibility/requirements.txt
-```
+Set `gpu_python` to the [CUDA extractor environment](#set-up-the-gpu-environment) or an [existing compatible Python](DATA.md#native-source-preparation-inputs).
 
 Run the bounded cache build first to check the native RGB/LiDAR inputs and estimate disk use. Full builds read the matching bounded manifest.
 

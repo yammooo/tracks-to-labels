@@ -1,5 +1,13 @@
 # Data and replay inputs
 
+## Euro-PVI benchmark inputs
+
+Download the original Euro-PVI release through the provider's [access form](https://www.mpi-inf.mpg.de/departments/computer-vision-and-machine-learning/research/euro-pvi-dataset/request-access-to-euro-pvi-dataset). Set `euro_pvi` to the extracted `Euro_PVI/` root with `traj_data/train.json` and `raw_data/seq_train/<sequence>/{images,depth}/`. The reader uses WebP images and camera-registered OpenEXR depth in place.
+
+Set `euro_pvi_protocol` to the extracted paper label bundle. `reference-labels.csv` contains the author-assigned behavior states and tracked box annotations keyed by `(split, seq, inst_id, frame)`. `camera-frames.csv` identifies the matching RGB and depth files by timestamp, records sensor availability, and supplies the fitted camera yaw used by the paper. The reader gets camera and world positions directly from `traj_data/train.json`. `protocol/fold-plan.json` and the per-fold subset files define the paper's evaluation. See [the pinned encoder inputs](#road-checkpoint-inputs).
+
+The legacy internal layout is also supported. Set `euro_pvi` to `ped_intention_1000/`, omit `euro_pvi_protocol`, and supply `fold_plan` explicitly. Its prepared sensor paths are resolved relative to that root.
+
 ## CPU replay bundle
 
 Keep the bundle outside Git and point `--inputs` to its root. The budget replay uses the saved validation and evaluation predictions for each model, fold, and target training budget. It runs without a GPU, pretrained encoder weights, or sensor caches.
@@ -44,7 +52,7 @@ The protocol directory contains `fold-plan.json` with the 100-track subsets, and
 
 ## ROAD checkpoint inputs
 
-Use the native Euro-PVI behavior-label package, the paper's five-fold plan, and the original ROAD epoch-11 checkpoint with its stored normalization. The [inference config](configs/road-euro-pvi.toml) pins the checkpoint hash, fold-plan hash, and readout profile.
+Use the [Euro-PVI benchmark inputs](#euro-pvi-benchmark-inputs) and the original ROAD epoch-11 checkpoint with its stored normalization. The release's inference config pins the distributed checkpoint hash, fold-plan hash, and readout profile. The configs in the checkout pin the original experiment archive files.
 
 The frozen encoders run in a separate CUDA environment. The verified Aalto environment uses Python 3.11, PyTorch 2.7.1 + CUDA 12.6, torchvision 0.22.1, NumPy 2.4.6, Pillow 12.3.0, FlashAttention 2.7.4.post1, `spconv-cu126` 2.3.8, and `torch-scatter` 2.1.2 built for PyTorch 2.7 and CUDA 12.6. Use the pinned upstream encoder code and dependencies with the official DINOv3 ViT-B/16 LVD-1689M `.pth` and Tiny-Utonia weights.
 
@@ -79,4 +87,4 @@ Use the prepared train/validation populations of 4,380/1,110 ROAD tracks and 8,5
 |---|---|
 | ROAD-Waymo | The ROAD behavior annotation JSON `road_waymo_trainval_v1.0.json`, matching Waymo Perception v2.0.1 Parquet components, and a clip-to-segment and pedestrian association index. Native sensor files follow `training/<component>/<segment>.parquet`. The paper uses its own clip-grouped train and validation split over the annotated ROAD population. [Waymo dataset downloads](https://waymo.com/open/download/) · [ROAD-Waymo project](https://github.com/salmank255/Road-waymo-dataset) |
 | LOKI | The release used here has flat `scenario_*` folders with `image_*.png`, `label2d_*.json`, `label3d_*.txt`, `pc_*.ply`, and `odom_*.txt`. The paper splits by scenario. [LOKI dataset](https://usa.honda-ri.com/loki) |
-| Euro-PVI | The benchmark uses the 1,000-track behavior annotation supplement with `labels/frames.csv` and per-sequence `annotations.json`, RGB and LiDAR under `sequences/train/`. [Upstream Euro-PVI dataset](https://www.mpi-inf.mpg.de/departments/computer-vision-and-machine-learning/research/euro-pvi-dataset) |
+| Euro-PVI | The benchmark combines trajectories, RGB, and LiDAR depth from the original release with the paper's 1,000-track annotation and fold bundle. [Required files](#euro-pvi-benchmark-inputs) |

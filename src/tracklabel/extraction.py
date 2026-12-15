@@ -92,7 +92,7 @@ def _track_row(sample: dict, prediction, features, group: str, sequence: str,
 
 
 def extract_euro_pvi(paths_file: str | Path, config_file: str | Path,
-                     output: str | Path, selected=None) -> dict:
+                     output: str | Path, selected=None, *, fit_heads=False) -> dict:
     """Run each checkpoint on the same encoded sequences and save adaptation inputs.
 
     ``selected`` limits a smoke extraction. The output directory must be new.
@@ -111,11 +111,13 @@ def extract_euro_pvi(paths_file: str | Path, config_file: str | Path,
     if len(set(path_keys)) != len(path_keys):
         raise ValueError("Each checkpoint must use a distinct paths.toml key")
     paths = resolve_paths(paths_path, checkpoint_keys=path_keys)
+    if fit_heads and (selected is not None or "euro_pvi_protocol" not in paths):
+        raise ValueError("--fit-heads requires a full extraction and euro_pvi_protocol in paths.toml")
     fold_digest = _checksum(paths["fold_plan"])
     if fold_digest != config["evaluation"].get("fold_plan_sha256"):
         raise ValueError("Expected the configured Euro-PVI fold-plan checksum")
     _, by_sequence = fold_groups(paths["fold_plan"])
-    adapter = EuroPVIAdapter(paths["euro_pvi"])
+    adapter = EuroPVIAdapter(paths["euro_pvi"], paths.get("euro_pvi_protocol"))
     if set(adapter.sequences()) != set(by_sequence):
         raise ValueError("Euro-PVI sequence IDs do not match the saved fold plan")
     sequences = sorted(selected) if selected is not None else sorted(by_sequence)
@@ -170,4 +172,9 @@ def extract_euro_pvi(paths_file: str | Path, config_file: str | Path,
                "tracks_per_model": len(rows_by_model[MODEL_KEYS[0]]), "sequences": len(sequences),
                "tiny_sweeps": tiny.calls, "seconds": time.perf_counter() - started}
     (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    if fit_heads:
+        from .adaptation import run_adaptation
+
+        run_adaptation(output / "manifest.json", paths["fold_plan"],
+                       paths["euro_pvi_protocol"] / "protocol", output / "head-fits")
     return summary

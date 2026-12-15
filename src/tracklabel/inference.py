@@ -20,8 +20,11 @@ MODEL = "road-full-e11"
 def resolve_paths(path, checkpoint_keys=("road_checkpoint",)):
     with path.open("rb") as stream:
         settings = tomllib.load(stream)
-    keys = ("euro_pvi", "fold_plan", *checkpoint_keys,
-            "dino_code", "dino_weights", "utonia_code", "tiny_weights")
+    keys = ["euro_pvi", *checkpoint_keys, "dino_code", "dino_weights", "utonia_code", "tiny_weights"]
+    if "euro_pvi_protocol" in settings:
+        keys.append("euro_pvi_protocol")
+        settings.setdefault("fold_plan", str(Path(settings["euro_pvi_protocol"]) / "protocol/fold-plan.json"))
+    keys.append("fold_plan")
     if len(set(keys)) != len(keys):
         raise ValueError("Duplicate path keys")
     inputs = {key: (path.parent / Path(settings[key]).expanduser()).resolve() for key in keys}
@@ -102,7 +105,7 @@ def predict_road(paths_file, config_file, output, selected=None):
     if fold_digest != config["evaluation"]["fold_plan_sha256"]:
         raise ValueError("Expected the configured Euro-PVI fold-plan checksum")
     folds, by_sequence = fold_groups(paths["fold_plan"])
-    adapter = EuroPVIAdapter(paths["euro_pvi"])
+    adapter = EuroPVIAdapter(paths["euro_pvi"], paths.get("euro_pvi_protocol"))
     if set(adapter.sequences()) != set(by_sequence):
         raise ValueError("Euro-PVI sequence IDs do not match the saved fold plan")
     sequences = sorted(selected) if selected else sorted(by_sequence)
