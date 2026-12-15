@@ -15,13 +15,13 @@ waymo_root = "/path/to/waymo-v2.0.1"
 loki_root = "/path/to/loki_data"
 
 [road-waymo]
-cache = "/path/to/e005-road-cache"
-collection = "/path/to/E001/reader-preparation/road-waymo"
-setup = "/path/to/E001/data-setup/road-waymo/setup.json"
-bbox = "/path/to/E001b/bbox-native/road-waymo"
+cache = "outputs/native/experiments/E005/road-waymo-cache-full"
+collection = "outputs/native/experiments/E001/reader-preparation/road-waymo"
+setup = "outputs/native/experiments/E001/data-setup/road-waymo/setup.json"
+bbox = "outputs/native/experiments/E001b/bbox-native/road-waymo"
 
 [loki]
-cache = "/path/to/e005-loki-cache"
-collection = "/path/to/E001/reader-preparation/loki"
-setup = "/path/to/E001/data-setup/loki/setup.json"
-bbox = "/path/to/E001b/bbox-native/loki"
+cache = "outputs/native/experiments/E005/loki-cache-full"
+collection = "outputs/native/experiments/E001/reader-preparation/loki"
+setup = "outputs/native/experiments/E001/data-setup/loki/setup.json"
+bbox = "outputs/native/experiments/E001b/bbox-native/loki"
