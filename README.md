@@ -2,6 +2,10 @@
 
 Companion code for *From Tracks to Labels: Automatic Pedestrian Behavior Annotation Across Datasets*.
 
+## Download trained models
+
+The [v0.1.0 release](https://github.com/yammooo/tracks-to-labels/releases/tag/v0.1.0) contains the ROAD-Waymo, LOKI, and joint BiLSTM checkpoints used in the paper. Each includes its source normalization. Download the frozen encoders separately using the [pinned encoder instructions](DATA.md#road-checkpoint-inputs).
+
 ## Replay saved results on CPU
 
 The CPU replay regenerates the Euro-PVI fitting-budget figure, empirical cutoff table, and binary annotation timing table from saved evaluation inputs.
@@ -41,10 +45,12 @@ Each fit saves its weights, selection history, and validation and evaluation pre
 
 Fill in `paths.toml` using [the example](paths.example.toml) and the [GPU dependencies](DATA.md#road-checkpoint-inputs). Set `gpu_python` to the Python executable in the GPU environment.
 
+For the released weights, set `road_checkpoint` to `road-full-e11.pt` and pass the supplied `road-euro-pvi.toml`. For the original experiment archive, omit `--config`.
+
 ```bash
 export PYTHONPATH="$PWD/src"
 uv run --no-project --python "$gpu_python" python -u scripts/predict.py \
-  --paths paths.toml --output outputs/road-zero-fit
+  --paths paths.toml --config /path/to/road-euro-pvi.toml --output outputs/road-zero-fit
 ```
 
 For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a fresh output directory. Inference streams sequences from the native Euro-PVI package, encodes the RGB crops and LiDAR sweeps, and applies the original ROAD head and normalization to complete tracks. The full run writes four-state predictions and the zero-fit results for both label sets on the five paper folds.
@@ -53,10 +59,12 @@ For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a 
 
 Set `road_checkpoint`, `loki_checkpoint`, and `joint_checkpoint` in `paths.toml` to the [three source checkpoints](DATA.md#head-fitting-inputs). The command encodes RGB and LiDAR once per sequence and uses each source checkpoint's own normalization. It saves the 128-D features and original logits for all three models.
 
+For the released weights, pass `euro-pvi-extract.toml` from the release. For the original experiment archives, omit `--config`.
+
 ```bash
 export PYTHONPATH="$PWD/src"
 uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
-  --paths paths.toml --output outputs/euro-pvi-extraction
+  --paths paths.toml --config /path/to/euro-pvi-extract.toml --output outputs/euro-pvi-extraction
 ```
 
 Pass `outputs/euro-pvi-extraction/manifest.json` as `--features-manifest` to `scripts/adapt.py`. Use the same five-fold plan and saved budget subsets. A subset run with `--sequences` writes a partial bundle for inspection.
