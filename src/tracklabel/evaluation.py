@@ -113,22 +113,25 @@ def softmax(logits: np.ndarray) -> np.ndarray:
     return probabilities / probabilities.sum(axis=1, keepdims=True)
 
 
-def _task_population(tracks: list[dict], binary: bool = False) -> dict:
+def _task_probabilities(logits: np.ndarray, binary: bool, *, binary_from_logits: bool = False) -> np.ndarray:
+    if binary and binary_from_logits:
+        # Qwen stored answer-token logits and pooled them in float64 before ranking.
+        values = np.asarray(logits, dtype=np.float64)
+        return softmax(np.column_stack((np.logaddexp.reduce(values[:, :3], axis=1), values[:, 3])))
+    probabilities = softmax(logits)
+    if not binary:
+        return probabilities
+    pooled = np.column_stack((probabilities[:, :3].sum(axis=1), probabilities[:, 3]))
+    binary_logits = np.log(np.maximum(pooled, np.finfo(np.float64).tiny)).astype(np.float32)
+    return softmax(binary_logits)
+
+
+def _task_population(tracks: list[dict], binary: bool = False, *, binary_from_logits: bool = False) -> dict:
     validate_tracks(tracks)
     fields = {key: [] for key in ("scores", "predicted", "targets", "weights", "track")}
     for index, row in enumerate(tracks):
         gt = row["gt_valid"]
-        logits = np.asarray(row["logits"], dtype=np.float64)
-        if binary:
-            probabilities = softmax(logits)
-            not_crossing = probabilities[:, :3].sum(axis=1)
-            crossing = probabilities[:, 3]
-            floor = np.finfo(np.float64).tiny
-            binary_logits = np.column_stack((np.log(np.maximum(not_crossing, floor)),
-                                             np.log(np.maximum(crossing, floor)))).astype(np.float32)
-            probabilities = softmax(binary_logits)[gt]
-        else:
-            probabilities = softmax(logits)[gt]
+        probabilities = _task_probabilities(row["logits"], binary, binary_from_logits=binary_from_logits)[gt]
         labels = row["targets"][gt]
         if binary:
             labels = (labels == 3).astype(np.int64)
@@ -240,9 +243,10 @@ def apply_cutoff(population: dict, threshold: float | None, reject_all: bool) ->
     return _risk(population, accepted)
 
 
-def evaluate_fold(development_tracks: list[dict], assessment_tracks: list[dict], *, binary: bool) -> dict:
-    development = _task_population(development_tracks, binary)
-    assessment = _task_population(assessment_tracks, binary)
+def evaluate_fold(development_tracks: list[dict], assessment_tracks: list[dict], *, binary: bool,
+                  binary_from_logits: bool = False) -> dict:
+    development = _task_population(development_tracks, binary, binary_from_logits=binary_from_logits)
+    assessment = _task_population(assessment_tracks, binary, binary_from_logits=binary_from_logits)
     threshold, reject_all, calibration = calibrated_cutoff(development)
     return {
         "threshold": threshold,

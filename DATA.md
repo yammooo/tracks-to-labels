@@ -21,6 +21,20 @@ replay-bundle/
 
 Access to per-track evaluation artifacts is subject to the dataset and annotation release terms. The repository contains the replay code.
 
+## Additional table inputs
+
+The `tables` command extends the replay bundle above with these files in the same prediction archive format. The ROAD full-modality rows and review workload reuse the existing `road-full-e11` archives.
+
+| Path within the replay bundle | Contents |
+|---|---|
+| `source/modalities/{road-waymo,loki}/{track,track-rgb,track-lidar,full}.npz` | Minimum-CE source-validation predictions for the four input arms. |
+| `source/temporal/{road-waymo,loki}/framewise.npz` | Framewise MLP predictions on the same source validation populations. |
+| `euro-pvi/temporal/road/framewise/fold-XX/assessment-predictions.npz` | Zero-fit ROAD framewise MLP predictions on the five held-out folds. |
+| `euro-pvi/modalities/track-only/predictions.npz` | The 1,000 out-of-fold track-only predictions before fitting. |
+| `euro-pvi/modalities/{track-rgb,track-lidar,learned-fusion}/fold-XX/budget-NNNN-draw-XX/` | Development and assessment predictions for budgets 0000 and 0100 for the two single-sensor arms and 0100 for learned fusion. Equal averaging is computed from the two sensor arms. |
+| `baselines/qwen.npz` | Qwen’s four-state logits for all 1,000 held-out tracks, ordered by timestep within each track. |
+| `baselines/tsiakas-five-folds.json` | Saved adapted-rule confusion counts and eligible weight for each held-out fold. The replay uses the rule's achieved binary coverage to select the Qwen and ROAD operating points. |
+
 ## Head-fitting inputs
 
 Supply the Euro-PVI extraction `manifest.json` with the three paper keys `road-full-e11`, `loki-full-e8`, and `joint-plain-e6`. Each entry points to its original source checkpoint and three pickle-free embedding archives. The archives store aligned 128-D post-normalization features, original logits, reference labels, valid slots, and track and recording IDs. Keep the archives produced by the frozen model with the same checkpoint and source normalization. The three historical archive partitions together contain all 1,000 tracks. The fit, validation, and evaluation sets for each rotation come from the five-fold plan.

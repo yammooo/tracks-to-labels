@@ -79,13 +79,15 @@ def _fold_row(fold: int, result: dict, label_name: str, model: str, budget: int)
     }
 
 
-def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool) -> dict:
+def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool,
+                          binary_from_logits: bool = False) -> dict:
     name = "binary" if binary else "four_state"
     fold_results = []
     pooled_tracks = []
     for fold in range(FOLDS):
         development, assessment = loaded[(model, fold, budget)]
-        result = evaluation.evaluate_fold(development, assessment, binary=binary)
+        result = evaluation.evaluate_fold(development, assessment, binary=binary,
+                                          binary_from_logits=binary_from_logits)
         fold_results.append(_fold_row(fold, result, name, model, budget) | {
             "assessment_weight": result["assessment_at_60"]["total_weight"],
             "accepted_weight_at_60": result["assessment_at_60"]["accepted_weight"],
@@ -99,7 +101,7 @@ def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool
         })
         pooled_tracks.extend(assessment)
 
-    assessment_population = evaluation._task_population(pooled_tracks, binary)
+    assessment_population = evaluation._task_population(pooled_tracks, binary, binary_from_logits=binary_from_logits)
     fixed_rows = [{
         "total_weight": row["assessment_weight"],
         "accepted_weight": row["accepted_weight_at_60"],

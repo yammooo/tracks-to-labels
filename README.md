@@ -15,6 +15,14 @@ Choose an empty output directory. Use `budgets` or `timing` in place of `all` to
 
 The replay writes `figure-2.pdf`, `budget-metrics.csv`, `cutoff-metrics.csv`, `timing-observed.csv`, and `timing-projection.csv` alongside the fold metrics and unrounded JSON results.
 
+Use `tables` with the [additional prediction archives](DATA.md#additional-table-inputs) to regenerate the temporal, modality, external baseline, and review workload tables on CPU.
+
+```bash
+uv run --locked python scripts/reproduce.py tables --inputs /path/to/replay-bundle --output outputs/tables
+```
+
+Use `temporal`, `modalities`, `baselines`, or `workload` to run a single comparison. Metric columns ending in `_pct` are percentages. Other rate columns are fractions.
+
 ## Refit the Euro-PVI classifiers
 
 Use the [frozen embedding and split artifacts](DATA.md#head-fitting-inputs) to run all 60 main CPU fits. Only the linear classifiers are optimized. Validation selects the earliest minimum-CE head per fold, with the original head eligible at update zero.
