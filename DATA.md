@@ -28,12 +28,15 @@ The `tables` command extends the replay bundle above with these files in the sam
 | Path within the replay bundle | Contents |
 |---|---|
 | `source/modalities/{road-waymo,loki}/{track,track-rgb,track-lidar,full}.npz` | Minimum-CE source-validation predictions for the four input arms. |
+| `source/transfer/<training-source>/<validation-source>.npz` | ROAD-Waymo on LOKI, LOKI on ROAD-Waymo, and plain joint on both sources, from the original heads with source normalization. The same-source controls reuse `source/modalities/<source>/full.npz`. |
 | `source/temporal/{road-waymo,loki}/framewise.npz` | Framewise MLP predictions on the same source validation populations. |
 | `euro-pvi/temporal/road/framewise/fold-XX/assessment-predictions.npz` | Zero-fit ROAD framewise MLP predictions on the five held-out folds. |
 | `euro-pvi/modalities/track-only/predictions.npz` | The 1,000 out-of-fold track-only predictions before fitting. |
 | `euro-pvi/modalities/{track-rgb,track-lidar,learned-fusion}/fold-XX/budget-NNNN-draw-XX/` | Development and assessment predictions for budgets 0000 and 0100 for the two single-sensor arms and 0100 for learned fusion. Equal averaging is computed from the two sensor arms. |
 | `baselines/qwen.npz` | Qwen’s four-state logits for all 1,000 held-out tracks, ordered by timestep within each track. |
 | `baselines/tsiakas-five-folds.json` | Saved adapted-rule confusion counts and eligible weight for each held-out fold. The replay uses the rule's achieved binary coverage to select the Qwen and ROAD operating points. |
+
+Use the directory names `road-waymo`, `loki`, and `joint` for the training sources. The per-class table reuses the `road-full-e11` 100-track prediction pairs from the budget replay.
 
 ## Head-fitting inputs
 
