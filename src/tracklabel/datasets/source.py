@@ -133,13 +133,16 @@ def _valid_pose(value):
 class _E005Cache:
     """Validated read-only mmap view of the existing E005 cache format."""
 
-    def __init__(self, root: Path, dataset: str, setup_path: Path, collection_manifest_sha: str):
+    def __init__(self, root: Path, dataset: str, setup_path: Path, collection_manifest_sha: str,
+                 *, allow_bounded=False):
         self.root = root.resolve()
         manifest_path = self.root / "manifest.json"
         self.manifest_sha256 = _checksum(manifest_path)
         self.record = json.loads(manifest_path.read_text())
-        if self.record.get("format") != _FORMAT or self.record.get("status") != "complete":
-            raise ValueError("Expected a complete E005 source cache")
+        status = self.record.get("status")
+        self.bounded = status == "bounded-native-check"
+        if self.record.get("format") != _FORMAT or (status != "complete" and not (allow_bounded and self.bounded)):
+            raise ValueError("Expected a complete E005 source cache. Use --smoke for a bounded cache.")
         population = self.record.get("population", {})
         expected = (dataset, _checksum(setup_path), collection_manifest_sha)
         actual = (population.get("dataset"), population.get("setup_sha256"), population.get("manifest_sha256"))
@@ -291,7 +294,7 @@ class SourceTracks:
     """
 
     def __init__(self, cache_root, collection, setup, bbox, split,
-                 arm="g-rgb-utonia", normalization=None):
+                 arm="g-rgb-utonia", normalization=None, *, allow_bounded=False):
         self.cache_root = Path(cache_root).resolve()
         self.collection = Path(collection).resolve()
         self.setup_path = Path(setup).resolve()
@@ -338,13 +341,17 @@ class SourceTracks:
         bbox_entries = {entry["locator"]: entry for entry in self.bbox_record["tracks"]}
         if len(bbox_entries) != len(self.bbox_record["tracks"]):
             raise ValueError("Duplicate E001b bbox track locator")
-        self.cache = _E005Cache(self.cache_root, self.dataset, self.setup_path, collection_sha)
+        self.cache = _E005Cache(self.cache_root, self.dataset, self.setup_path, collection_sha,
+                                allow_bounded=allow_bounded)
         self._cache_sha_by_locator = {}
         cached = self.cache.tracks
         if set(bbox_entries) != {entry["locator"] for entry in eligible}:
             self.cache.close()
             raise ValueError("E001b bbox extension changed frozen E001 eligible population")
         expected_train_val = [entry for entry in eligible if entry["split"] in ("training", "validation")]
+        if self.cache.bounded:
+            groups = self.cache.record["scenes"]
+            expected_train_val = [entry for entry in expected_train_val if entry["group"] in groups]
         if {entry["locator"] for entry in expected_train_val} != set(cached):
             self.cache.close()
             raise ValueError("E005 cache population differs from frozen E001 train/validation membership")
@@ -363,11 +370,7 @@ class SourceTracks:
                 self.cache.close()
                 raise ValueError("E005 cache and E001b reference different source track bytes")
             self._cache_sha_by_locator[locator] = cache_entry["sha256"]
-        self.entries = []
-        for entry in eligible:
-            if entry["split"] != split:
-                continue
-            self.entries.append(entry)
+        self.entries = [entry for entry in expected_train_val if entry["split"] == split]
         self._bbox_entries = bbox_entries
         if not self.entries:
             self.cache.close()

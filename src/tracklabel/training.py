@@ -205,7 +205,7 @@ def train(args):
         for name in sources:
             paths = source_paths(args.paths, name)
             for split in ("training", "validation"):
-                dataset = SourceTracks(*paths, split, arm)
+                dataset = SourceTracks(*paths, split, arm, allow_bounded=args.smoke)
                 stack.callback(dataset.close)
                 if dataset.dataset != name:
                     raise ValueError(f"Expected {name} cache and prepared tracks")

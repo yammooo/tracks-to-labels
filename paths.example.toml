@@ -8,6 +8,12 @@ dino_weights = "/path/to/dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth"
 utonia_code = "/path/to/Utonia"
 tiny_weights = "/path/to/utonia-tiny.pth"
 
+[native]
+research_repo = "../source-preparation-code"
+road_index = "outputs/native/road-index"
+waymo_root = "/path/to/waymo-v2.0.1"
+loki_root = "/path/to/loki_data"
+
 [road-waymo]
 cache = "/path/to/e005-road-cache"
 collection = "/path/to/E001/reader-preparation/road-waymo"

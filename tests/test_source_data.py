@@ -191,6 +191,20 @@ class SourceDataTests(unittest.TestCase):
             finally:
                 data.close()
 
+            tracks_path.write_text(json.dumps({"format": "e005-loki-spatial-v1",
+                                               "population": population, "tracks": cache_rows[:1]}))
+            cache_manifest.update(status="bounded-native-check", tracks_sha256=_digest(tracks_path),
+                                  scenes={"scenario-training": scene_specs["scenario-training"]})
+            (cache / "manifest.json").write_text(json.dumps(cache_manifest))
+            with self.assertRaisesRegex(ValueError, "complete E005 source cache"):
+                SourceTracks(cache, collection, setup_path, bbox, "training")
+            bounded = SourceTracks(cache, collection, setup_path, bbox, "training", allow_bounded=True)
+            try:
+                self.assertEqual(len(bounded), 1)
+                self.assertTrue(torch.equal(bounded[0]["targets"], sample["targets"]))
+            finally:
+                bounded.close()
+
 
 if __name__ == "__main__":
     unittest.main()

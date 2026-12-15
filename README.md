@@ -61,6 +61,52 @@ uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
 
 Pass `outputs/euro-pvi-extraction/manifest.json` as `--features-manifest` to `scripts/adapt.py`. Use the same five-fold plan and saved budget subsets. A subset run with `--sequences` writes a partial bundle for inspection.
 
+## Build source caches
+
+Obtain the [native dataset inputs](DATA.md#native-source-preparation-inputs), including the verified frame mapping for ROAD. The companion invokes the paper's original preparation code from a pinned checkout. Set `[native]` and the four encoder paths in `paths.toml` using [the example](paths.example.toml).
+
+```bash
+git clone --no-checkout https://github.com/yammooo/pedestrian-behavior-labeling.git ../source-preparation-code
+git -C ../source-preparation-code checkout --detach f35c0500e4a196ac49892509b51f7f53d9665178
+
+uv run --locked --extra road-index python scripts/build-road-index.py \
+  --road-root /path/to/road_waymo --waymo-root /path/to/waymo-v2.0.1 \
+  --mapping-json /path/to/mapping.json --output outputs/native/road-index
+```
+
+LOKI can start directly with track preparation. `tracks` builds the 5 Hz collection, the paper's splits and training normalization, and the native box extension. Use `--source road-waymo` or `--source loki` to prepare one dataset.
+
+```bash
+uv run --locked --extra head-fit --extra road-index python scripts/build-source.py tracks \
+  --source both --paths paths.toml --workspace outputs/native
+```
+
+Create the isolated Python 3.11 CUDA extractor environment from the pinned requirements, or set `gpu_python` to an [existing compatible Python](DATA.md#native-source-preparation-inputs).
+
+```bash
+uv venv --python 3.11 outputs/native/extractor-env
+gpu_python="$PWD/outputs/native/extractor-env/bin/python"
+uv pip install --python "$gpu_python" \
+  -r ../source-preparation-code/experiments/E002a-feature-feasibility/requirements.txt
+```
+
+Run the bounded cache build first to check the native RGB/LiDAR inputs and estimate disk use. Full builds read the matching bounded manifest.
+
+```bash
+(
+  set -e
+  for source in road-waymo loki; do
+    uv run --locked python scripts/build-source.py cache --source "$source" \
+      --paths paths.toml --workspace outputs/native --python "$gpu_python" --scope bounded
+    uv run --locked python scripts/build-source.py cache --source "$source" \
+      --paths paths.toml --workspace outputs/native --python "$gpu_python" --scope full \
+      --estimate "outputs/native/experiments/E005/${source}-cache-bounded/manifest.json"
+  done
+)
+```
+
+Set the four [training paths](DATA.md#source-training-inputs) for each source to the generated collection, setup, box extension, and full cache. All are under `outputs/native/experiments/`. To verify a bounded cache with training, point `cache` at its bounded directory and use `train.py --smoke`.
+
 ## Train from prepared source data
 
 Set the source paths in `paths.toml` using [the example](paths.example.toml) and the [source inputs](DATA.md#source-training-inputs). Use `--smoke` for one optimizer update and bounded validation. Omit it for a full training run.

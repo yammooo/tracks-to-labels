@@ -84,8 +84,11 @@ def _scene_rows(path: Path, columns: list[str], pc, pq, *, camera_front=False):
 
 
 def _verified_frames(clip: str, entry: dict, mapping: dict, image_rows: list[dict], raw: dict):
-    scene = entry["segment_context_name"]
-    split = entry["waymo_split"]
+    scene = mapping.get("segment_context_name")
+    split = mapping.get("waymo_split")
+    annotation_splits = [value for value in entry.get("split_ids", []) if value != "all"]
+    if mapping.get("road_split") not in annotation_splits:
+        raise ValueError(f"{clip}: ROAD split differs from the native annotation")
     if mapping.get("camera_name") != 1:
         raise ValueError(f"{clip}: correspondence is not FRONT camera 1")
     if mapping.get("segment_context_name") != scene or mapping.get("waymo_split") != split:
@@ -172,7 +175,7 @@ def _row(clip, frame, aid, annotation, road_split, waymo_split, scene, timestamp
         if len(boxes) != 1:
             raise ValueError(f"{clip} frame {frame} annotation {aid}: duplicate same-frame LiDAR key")
         box = boxes[0]
-        values = [box[_BOX + "box." + key] for key in (
+        values = [box[_BOX + key] for key in (
             "center.x", "center.y", "center.z", "size.x", "size.y", "size.z", "heading")]
         if (not all(value is not None and math.isfinite(value) for value in values)
                 or any(value <= 0 for value in values[3:6])):
