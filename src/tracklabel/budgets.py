@@ -79,15 +79,13 @@ def _fold_row(fold: int, result: dict, label_name: str, model: str, budget: int)
     }
 
 
-def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool,
-                          binary_from_logits: bool = False) -> dict:
+def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool) -> dict:
     name = "binary" if binary else "four_state"
     fold_results = []
     pooled_tracks = []
     for fold in range(FOLDS):
         development, assessment = loaded[(model, fold, budget)]
-        result = evaluation.evaluate_fold(development, assessment, binary=binary,
-                                          binary_from_logits=binary_from_logits)
+        result = evaluation.evaluate_fold(development, assessment, binary=binary)
         fold_results.append(_fold_row(fold, result, name, model, budget) | {
             "assessment_weight": result["assessment_at_60"]["total_weight"],
             "accepted_weight_at_60": result["assessment_at_60"]["accepted_weight"],
@@ -101,7 +99,7 @@ def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool
         })
         pooled_tracks.extend(assessment)
 
-    assessment_population = evaluation._task_population(pooled_tracks, binary, binary_from_logits=binary_from_logits)
+    assessment_population = evaluation._task_population(pooled_tracks, binary)
     fixed_rows = [{
         "total_weight": row["assessment_weight"],
         "accepted_weight": row["accepted_weight_at_60"],
@@ -151,16 +149,6 @@ def evaluate_model_budget(loaded: dict, model: str, budget: int, *, binary: bool
     }
 
 
-def _qwen_error(input_dir: Path) -> dict:
-    path = Path(input_dir) / "qwen-report.json"
-    data = json.loads(path.read_text())
-    metrics = data["metrics"]
-    return {
-        "four_state": metrics["four_state"]["error_at_60_percent"]["pooled_oof"]["error"],
-        "binary": metrics["binary"]["error_at_60_percent"]["pooled_oof"]["error"],
-    }
-
-
 def _write_csv(path: Path, rows: list[dict]) -> None:
     if not rows:
         raise ValueError("Cannot write an empty CSV")
@@ -170,7 +158,7 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def _plot(rows: list[dict], qwen_error: dict, output: Path) -> None:
+def _plot(rows: list[dict], output: Path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -181,7 +169,6 @@ def _plot(rows: list[dict], qwen_error: dict, output: Path) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.7))
     x = np.arange(len(BUDGETS))
     for ax, label_set, title in zip(axes, ("four_state", "binary"), ("Four-state", "Binary crossing"), strict=True):
-        metric = qwen_error[label_set]
         for model, label, marker, linestyle, color in MODELS:
             values = [by_key[model, budget, label_set] for budget in BUDGETS]
             errors = np.asarray([row["pooled_oof"]["error_at_60"] for row in values]) * 100
@@ -190,9 +177,8 @@ def _plot(rows: list[dict], qwen_error: dict, output: Path) -> None:
                         fmt="none", ecolor=color, alpha=0.46, elinewidth=0.7, capsize=2, zorder=2)
             ax.plot(x, errors, marker=marker, linestyle=linestyle, color=color,
                     linewidth=1.0, markersize=4, markeredgewidth=0.6, zorder=3)
-        qwen = ax.axhline(metric * 100, color="#333a42", linestyle=(0, (7, 3.8)), linewidth=1.55, zorder=1.5)
         ax.set_title(title, fontsize=10)
-        ax.set_ylim(bottom=0, top=max(ax.get_ylim()[1], metric * 116))
+        ax.set_ylim(bottom=0)
         ax.set_xticks(x, BUDGETS, fontsize=9)
         ax.tick_params(axis="y", labelsize=9, length=2)
         ax.grid(axis="y", color="#dddddd", linewidth=0.6)
@@ -204,8 +190,6 @@ def _plot(rows: list[dict], qwen_error: dict, output: Path) -> None:
     handles = [Line2D([], [], color=color, marker=marker, linestyle=linestyle,
                       linewidth=1.0, markersize=4, label=label)
                for _, label, marker, linestyle, color in MODELS]
-    handles.append(Line2D([], [], color="#333a42", linestyle=(0, (7, 3.8)),
-                          linewidth=1.55, label="Qwen3-VL (zero-shot)"))
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0),
                ncol=len(handles), frameon=False, fontsize=8,
                handlelength=2.2, columnspacing=0.9)
@@ -235,7 +219,6 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
                 results.append(result)
                 folds.extend(result["folds"])
 
-    qwen_error = _qwen_error(input_dir)
     cutoff_table = [row for row in results if row["budget"] in (0, 100)]
     report = {
         "status": "complete",
@@ -249,7 +232,6 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
             "track_weight": "each valid timestep receives weight 1 / number of valid timesteps in its track",
             "binary_rule": "aggregate four-state softmax probabilities; Crossing is class D and Not crossing is A+B+C",
         },
-        "qwen_error_at_60": qwen_error,
         "budget_results": results,
         "cutoff_table": cutoff_table,
     }
@@ -273,5 +255,5 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
         for row in cutoff_table
     ])
     _write_csv(output_dir / "fold-metrics.csv", folds)
-    _plot(results, qwen_error, output_dir / "figure-2")
+    _plot(results, output_dir / "figure-2")
     return report

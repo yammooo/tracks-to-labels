@@ -4,7 +4,7 @@ Companion code for *From Tracks to Labels: Automatic Pedestrian Behavior Annotat
 
 ## Replay saved results on CPU
 
-The CPU replay regenerates the Euro-PVI fitting-budget figure, empirical cutoff table, and binary annotation timing table from saved evaluation inputs.
+The optional CPU replay regenerates the model curves from Figure 2, the empirical cutoff table, and the binary annotation timing table from saved evaluation inputs.
 
 ```bash
 uv sync --locked
@@ -15,13 +15,13 @@ Choose an empty output directory. Use `budgets` or `timing` in place of `all` to
 
 The replay writes `figure-2.pdf`, `budget-metrics.csv`, `cutoff-metrics.csv`, `timing-observed.csv`, and `timing-projection.csv` alongside the fold metrics and unrounded JSON results.
 
-Use `tables` with the [additional prediction archives](DATA.md#additional-table-inputs) to regenerate the temporal, modality, external baseline, review workload, source transfer, and per-class coverage tables on CPU.
+Use `tables` with the [additional prediction archives](DATA.md#additional-table-inputs) to regenerate the temporal, modality, review workload, source transfer, and per-class coverage tables on CPU.
 
 ```bash
 uv run --locked python scripts/reproduce.py tables --inputs /path/to/replay-bundle --output outputs/tables
 ```
 
-Use `temporal`, `modalities`, `baselines`, `workload`, `source-transfer`, or `class-coverage` to run a single comparison. Metric columns ending in `_pct` are percentages. Other rate columns are fractions.
+Use `temporal`, `modalities`, `workload`, `source-transfer`, or `class-coverage` to run a single comparison. Metric columns ending in `_pct` are percentages. Other rate columns are fractions.
 
 ## Refit the Euro-PVI classifiers
 
@@ -32,10 +32,10 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 uv run --locked --extra head-fit python -u scripts/adapt.py \
   --features-manifest /path/to/extraction/manifest.json \
   --fold-plan /path/to/protocol/fold-plan.json --budget-reference /path/to/protocol \
-  --qwen-report /path/to/qwen-report.json --output outputs/head-fits
+  --output outputs/head-fits
 ```
 
-Each fit saves its weights, selection history, and validation and evaluation predictions. The runner also writes the original-head predictions and the ROAD–LOKI probability ensemble. With `--qwen-report`, `outputs/head-fits/replay/` contains the budget figure and empirical cutoff table.
+Each fit saves its weights, selection history, and validation and evaluation predictions. The runner also writes the original-head predictions and the ROAD–LOKI probability ensemble. The budget figure and empirical cutoff table are in `outputs/head-fits/replay/`.
 
 ## Run the ROAD checkpoint on Euro-PVI
 

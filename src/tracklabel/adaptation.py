@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import shutil
 import time
 
 import numpy as np
@@ -47,15 +46,12 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
 
-def run_adaptation(features_manifest: Path, fold_plan: Path, budget_reference: Path,
-                   qwen_report: Path | None, output: Path):
+def run_adaptation(features_manifest: Path, fold_plan: Path, budget_reference: Path, output: Path):
     started = time.monotonic()
     torch.set_num_threads(2)
     models = load_models(features_manifest)
     folds = load_folds(fold_plan, budget_reference, models[SOURCES[0]]["rows"])
     output.mkdir(parents=True, exist_ok=False)
-    if qwen_report is not None:
-        shutil.copyfile(qwen_report, output / "qwen-report.json")
     completed = []
     for name in SOURCES:
         model = models[name]
@@ -96,8 +92,7 @@ def run_adaptation(features_manifest: Path, fold_plan: Path, budget_reference: P
                 mean_rows.append(ensemble_predictions(load_predictions(road / filename),
                                                       load_predictions(loki / filename)))
             save_split_pair(fit_directory(output, ENSEMBLE, index, budget), *mean_rows)
-    if qwen_report is not None:
-        replay_budgets(output, output / "replay")
+    replay_budgets(output, output / "replay")
     write_json(output / "fits.json", {"fits_completed": len(completed), "fits": completed,
                                      "seconds": time.monotonic() - started})
     print(f"Completed {len(completed)} head fits in {time.monotonic() - started:.1f} s", flush=True)

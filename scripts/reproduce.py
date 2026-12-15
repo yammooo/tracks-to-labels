@@ -4,7 +4,6 @@ import argparse
 from pathlib import Path
 
 from tracklabel.ablations import replay_modalities, replay_temporal
-from tracklabel.baselines import replay_baselines
 from tracklabel.budgets import replay_budgets
 from tracklabel.supplement import replay_class_coverage, replay_source_transfer
 from tracklabel.timing import replay_timing
@@ -16,14 +15,13 @@ REPLAYS = {
     "timing": replay_timing,
     "temporal": replay_temporal,
     "modalities": replay_modalities,
-    "baselines": replay_baselines,
     "workload": replay_workload,
     "source-transfer": replay_source_transfer,
     "class-coverage": replay_class_coverage,
 }
 GROUPS = {
     "all": ("budgets", "timing"),
-    "tables": ("temporal", "modalities", "baselines", "workload", "source-transfer", "class-coverage"),
+    "tables": ("temporal", "modalities", "workload", "source-transfer", "class-coverage"),
 }
 
 
