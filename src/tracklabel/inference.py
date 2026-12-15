@@ -17,10 +17,13 @@ from .evaluation import save_predictions
 MODEL = "road-full-e11"
 
 
-def resolve_paths(path):
+def resolve_paths(path, checkpoint_keys=("road_checkpoint",)):
     with path.open("rb") as stream:
         settings = tomllib.load(stream)
-    keys = ("euro_pvi", "fold_plan", "road_checkpoint", "dino_code", "dino_weights", "utonia_code", "tiny_weights")
+    keys = ("euro_pvi", "fold_plan", *checkpoint_keys,
+            "dino_code", "dino_weights", "utonia_code", "tiny_weights")
+    if len(set(keys)) != len(keys):
+        raise ValueError("Duplicate path keys")
     inputs = {key: (path.parent / Path(settings[key]).expanduser()).resolve() for key in keys}
     for key, value in inputs.items():
         if not value.exists():

@@ -1,0 +1,33 @@
+[checkpoints.road-full-e11]
+path_key = "road_checkpoint"
+epoch = 11
+sha256 = "ea6ca8f191063a6674ba03d526a6543e4aaeebf0620fa0ea89d593b7e5b42531"
+
+[checkpoints.loki-full-e8]
+path_key = "loki_checkpoint"
+epoch = 8
+sha256 = "f93d0782718416d5005a7aeecc5b6ae794fdbc322df81fd6e81b75554cfc5b67"
+
+[checkpoints.loki-full-e8.profile]
+frame_chunk = 2
+frame_tokens = 65536
+ordinary_tokens = 65536
+
+[checkpoints.joint-plain-e6]
+path_key = "joint_checkpoint"
+epoch = 6
+sha256 = "417e675174e60aab9b480102e41933d10f0a8014bc50ba5627689bc5e94d3f86"
+
+[evaluation]
+fold_plan_sha256 = "41486373e973abb01d4d4ce424bb49f9cfa8ad5a8f8969b3be28e3abd6afd1d9"
+
+[inference]
+batch_tracks = 2
+seed = 0
+
+[profile]
+frame_chunk = 8
+frame_tokens = 262144
+ordinary_tokens = 3274888
+fold_single_query = true
+sort_frames_by_tokens = true

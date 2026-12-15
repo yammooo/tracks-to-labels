@@ -41,6 +41,18 @@ uv run --no-project --python "$gpu_python" python -u scripts/predict.py \
 
 For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a fresh output directory. Inference streams sequences from the native Euro-PVI package, encodes the RGB crops and LiDAR sweeps, and applies the original ROAD head and normalization to complete tracks. The full run writes four-state predictions and the zero-fit results for both label sets on the five paper folds.
 
+## Extract all Euro-PVI embeddings
+
+Set `road_checkpoint`, `loki_checkpoint`, and `joint_checkpoint` in `paths.toml` to the [three source checkpoints](DATA.md#head-fitting-inputs). The command encodes RGB and LiDAR once per sequence and uses each source checkpoint's own normalization. It saves the 128-D features and original logits for all three models.
+
+```bash
+export PYTHONPATH="$PWD/src"
+uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
+  --paths paths.toml --output outputs/euro-pvi-extraction
+```
+
+Pass `outputs/euro-pvi-extraction/manifest.json` as `--features-manifest` to `scripts/adapt.py`. Use the same five-fold plan and saved budget subsets. A subset run with `--sequences` writes a partial bundle for inspection.
+
 ## Train from prepared source data
 
 Set the source paths in `paths.toml` using [the example](paths.example.toml) and the [source inputs](DATA.md#source-training-inputs). Use `--smoke` for one optimizer update and bounded validation. Omit it for a full training run.

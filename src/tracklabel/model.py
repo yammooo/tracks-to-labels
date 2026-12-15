@@ -244,7 +244,8 @@ class E005Model(nn.Module):
                     or (patch and present and tokens.shape[0] != 256)):
                 raise ValueError("Spatial validity flags and token sets disagree")
 
-    def forward(self, batch: dict[str, object], *, mode: str | None = None) -> torch.Tensor:
+    def forward(self, batch: dict[str, object], *, mode: str | None = None,
+                return_features: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if mode not in (None, "ordinary", "recompute"):
             raise ValueError("Unknown E005 spatial execution mode")
         device = self.head.weight.device
@@ -314,7 +315,9 @@ class E005Model(nn.Module):
 
         fused = self.fusion(torch.cat((*descriptors, flags), -1))
         encoded = self.temporal(fused, valid)
-        return self.head(self.final_norm(encoded)).masked_fill(~valid[..., None], 0.)
+        features = self.final_norm(encoded)
+        logits = self.head(features).masked_fill(~valid[..., None], 0.)
+        return (logits, features) if return_features else logits
 
 
 def build_model(profile: dict, arm: str = "g-rgb-utonia",

@@ -1,6 +1,8 @@
 euro_pvi = "/path/to/ped_intention_1000"
 fold_plan = "/path/to/fold-plan.json"
 road_checkpoint = "/path/to/road-epoch-11/last.pt"
+loki_checkpoint = "/path/to/loki-epoch-8/last.pt"
+joint_checkpoint = "/path/to/joint-epoch-6/last.pt"
 dino_code = "/path/to/dinov3"
 dino_weights = "/path/to/dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth"
 utonia_code = "/path/to/Utonia"

@@ -105,7 +105,12 @@ class E005ModelTests(unittest.TestCase):
         torch.manual_seed(918)
         model = build_model(self.profile).eval()
         with torch.inference_mode():
-            logits = model(collate_tracks([_sample(1, [True], [True])]))
+            batch = collate_tracks([_sample(1, [True], [True])])
+            logits = model(batch)
+            export_logits, features = model(batch, return_features=True)
+            self.assertEqual(tuple(features.shape), (1, 1, 128))
+            self.assertTrue(torch.equal(logits, export_logits))
+            self.assertTrue(torch.equal(export_logits, model.head(features)))
         torch.testing.assert_close(
             logits.flatten(),
             torch.tensor([-0.8117544055, 0.7909216881, 0.7134037018, -0.0685233995]),

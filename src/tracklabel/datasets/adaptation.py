@@ -32,18 +32,8 @@ def _resolve(base: Path, value: str | Path) -> Path:
     return path if path.is_absolute() else base / path
 
 
-def _read_archive(path: Path, record: dict, model_key: str, split: str,
-                  entry: dict, manifest: dict) -> list[dict]:
-    expected_hash = record.get("sha256")
-    if not expected_hash or _checksum(path) != expected_hash:
-        raise ValueError(f"Feature archive SHA256 mismatch: {path}")
-    with np.load(path, allow_pickle=False) as saved:
-        if "metadata" not in saved.files:
-            raise ValueError(f"Feature archive has no lineage metadata: {path}")
-        identity = json.loads(str(saved["metadata"]))
-        arrays = {name: saved[name] for name in saved.files if name != "metadata"}
-
-    expected_identity = {
+def _feature_identity(model_key, split, entry, manifest):
+    return {
         "experiment": "E006c-paper-min-ce",
         "checkpoint": model_key,
         "split": split,
@@ -54,7 +44,19 @@ def _read_archive(path: Path, record: dict, model_key: str, split: str,
         "normalization": "checkpoint source statistics",
         "dtype": "float32",
     }
-    if identity != expected_identity or record.get("identity") != identity:
+
+
+def _read_archive(path: Path, record: dict, model_key: str, split: str,
+                  entry: dict, manifest: dict) -> list[dict]:
+    expected_hash = record.get("sha256")
+    if not expected_hash or _checksum(path) != expected_hash:
+        raise ValueError(f"Feature archive SHA256 mismatch: {path}")
+    with np.load(path, allow_pickle=False) as saved:
+        if "metadata" not in saved.files:
+            raise ValueError(f"Feature archive has no lineage metadata: {path}")
+        identity = json.loads(str(saved["metadata"]))
+        arrays = {name: saved[name] for name in saved.files if name != "metadata"}
+    if identity != _feature_identity(model_key, split, entry, manifest) or record.get("identity") != identity:
         raise ValueError(f"Feature archive lineage differs from its manifest record: {path}")
 
     required = {"features", "source_logits", "targets", "gt_valid", "offsets", "locators", "groups"}
