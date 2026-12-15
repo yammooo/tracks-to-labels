@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 head-fit = ["torch==2.7.1"]
+road-index = ["pyarrow==25.0.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
