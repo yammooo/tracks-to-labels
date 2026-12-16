@@ -183,9 +183,18 @@ def replay_temporal(inputs: Path, output: Path) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     source = _source_rows(inputs, "temporal", ("framewise", "bilstm"))
     euro, folds = _temporal_euro(inputs)
-    write_rows(output / "temporal-source.csv", source)
-    write_rows(output / "temporal-euro-pvi.csv", euro)
-    write_rows(output / "temporal-euro-pvi-folds.csv", folds)
+    write_rows(output / "table-1-temporal.csv", [
+        {"population": row["source"], "model": row["model"], "metric": "macro_f1",
+         "four_state": row["four_state_macro_f1"], "binary": row["binary_macro_f1"]}
+        for row in source
+    ] + [
+        {"population": "euro-pvi", "model": row["model"], "metric": "error_at_60",
+         "four_state": row["error_at_60"], "binary": binary["error_at_60"]}
+        for row, binary in zip(euro[::2], euro[1::2], strict=True)
+    ])
+    supplement = output / "supplement"
+    supplement.mkdir(exist_ok=True)
+    write_rows(supplement / "temporal-euro-pvi-folds.csv", folds)
     report = {"units": "metrics are fractions in [0, 1]", "source": source, "euro_pvi": euro}
     (output / "temporal-summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
@@ -223,9 +232,22 @@ def replay_modalities(inputs: Path, output: Path) -> dict:
             rows, fold_rows = _modality_results(loaded, model, budget)
             summaries.extend(rows)
             folds.extend(fold_rows)
-    write_rows(output / "modality-source.csv", source)
-    write_rows(output / "modality-euro-pvi.csv", summaries)
-    write_rows(output / "modality-euro-pvi-folds.csv", folds)
+    euro = {(row["model"], row["label_set"]): row for row in summaries if row["budget"] == 0}
+    table = []
+    for row in source:
+        if row["source"] != "road-waymo":
+            continue
+        model = "track-only" if row["model"] == "track" else row["model"]
+        four = euro[model, "four_state"]
+        table.append({"model": row["model"], "road_validation_macro_f1": row["four_state_macro_f1"],
+                      "euro_pvi_macro_f1": four["macro_f1"], "four_state_error_at_60": four["error_at_60"],
+                      "binary_error_at_60": euro[model, "binary"]["error_at_60"]})
+    write_rows(output / "table-2-modalities.csv", table)
+    supplement = output / "supplement"
+    supplement.mkdir(exist_ok=True)
+    write_rows(supplement / "modality-source.csv", source)
+    write_rows(supplement / "modality-euro-pvi.csv", summaries)
+    write_rows(supplement / "modality-euro-pvi-folds.csv", folds)
     report = {"units": "metrics are fractions in [0, 1]", "source": source, "euro_pvi": summaries}
     (output / "modality-summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report

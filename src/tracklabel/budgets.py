@@ -26,11 +26,11 @@ def _archive_path(input_dir: Path, model: str, fold: int, budget: int, split: st
     return folder / f"{split}-predictions.npz"
 
 
-def _load_all(input_dir: Path) -> dict:
+def _load_all(input_dir: Path, budgets: tuple[int, ...]) -> dict:
     loaded = {}
     for model, *_ in MODELS:
         for fold in range(FOLDS):
-            for budget in BUDGETS:
+            for budget in budgets:
                 development = evaluation.load_predictions(_archive_path(input_dir, model, fold, budget, "development"))
                 assessment = evaluation.load_predictions(_archive_path(input_dir, model, fold, budget, "assessment"))
                 if len(development) != 200 or len(assessment) != 200:
@@ -51,7 +51,7 @@ def _load_all(input_dir: Path) -> dict:
 
     # Each rotation's development fold is the next rotation's held-out fold.
     for model, *_ in MODELS:
-        for budget in BUDGETS:
+        for budget in budgets:
             for fold in range(FOLDS):
                 development = loaded[(model, fold, budget)][0]
                 next_assessment = loaded[(model, (fold + 1) % FOLDS, budget)][1]
@@ -158,7 +158,7 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def _plot(rows: list[dict], output: Path) -> None:
+def _plot(rows: list[dict], output: Path, qwen_errors: dict | None = None) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -177,6 +177,11 @@ def _plot(rows: list[dict], output: Path) -> None:
                         fmt="none", ecolor=color, alpha=0.46, elinewidth=0.7, capsize=2, zorder=2)
             ax.plot(x, errors, marker=marker, linestyle=linestyle, color=color,
                     linewidth=1.0, markersize=4, markeredgewidth=0.6, zorder=3)
+        if qwen_errors is not None:
+            qwen_error = 100 * qwen_errors[label_set]
+            qwen_line = ax.axhline(qwen_error, color="#333a42", linestyle="--", linewidth=1.0,
+                                   label="Qwen3-VL")
+            ax.set_ylim(top=max(ax.get_ylim()[1], 1.16 * qwen_error))
         ax.set_title(title, fontsize=10)
         ax.set_ylim(bottom=0)
         ax.set_xticks(x, BUDGETS, fontsize=9)
@@ -190,6 +195,8 @@ def _plot(rows: list[dict], output: Path) -> None:
     handles = [Line2D([], [], color=color, marker=marker, linestyle=linestyle,
                       linewidth=1.0, markersize=4, label=label)
                for _, label, marker, linestyle, color in MODELS]
+    if qwen_errors is not None:
+        handles.append(qwen_line)
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0),
                ncol=len(handles), frameon=False, fontsize=8,
                handlelength=2.2, columnspacing=0.9)
@@ -199,7 +206,8 @@ def _plot(rows: list[dict], output: Path) -> None:
     plt.close(fig)
 
 
-def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
+def replay_budgets(input_dir: Path, output_dir: Path, *, calibration_only: bool = False,
+                   qwen_errors: dict | None = None) -> dict:
     """Recompute the paper's budget curves and 0/100-track cutoff table."""
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
@@ -209,11 +217,12 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
         raise FileExistsError(f"Preserving existing replay output: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    loaded = _load_all(input_dir)
+    budgets = (0, 100) if calibration_only else BUDGETS
+    loaded = _load_all(input_dir, budgets)
     results = []
     folds = []
     for model, *_ in MODELS:
-        for budget in BUDGETS:
+        for budget in budgets:
             for binary in (False, True):
                 result = evaluate_model_budget(loaded, model, budget, binary=binary)
                 results.append(result)
@@ -224,7 +233,7 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
         "status": "complete",
         "protocol": {
             "models": [model for model, *_ in MODELS],
-            "budgets": list(BUDGETS),
+            "budgets": list(budgets),
             "folds": FOLDS,
             "target_coverage": evaluation.TARGET_COVERAGE,
             "cutoff_error_target": evaluation.ERROR_TARGET,
@@ -235,16 +244,7 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
         "budget_results": results,
         "cutoff_table": cutoff_table,
     }
-    output_dir.joinpath("summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    _write_csv(output_dir / "budget-metrics.csv", [
-        {"model": row["model"], "budget": row["budget"], "label_set": row["label_set"],
-         "macro_f1": row["pooled_oof"]["macro_f1"], "error_at_60": row["pooled_oof"]["error_at_60"],
-         "coverage_at_60": row["pooled_oof"]["coverage_at_60"],
-         "fold_error_min": row["pooled_oof"]["fold_error_min_max_at_60"][0],
-         "fold_error_max": row["pooled_oof"]["fold_error_min_max_at_60"][1]}
-        for row in results
-    ])
-    _write_csv(output_dir / "cutoff-metrics.csv", [
+    _write_csv(output_dir / "table-4-calibration.csv", [
         {"model": row["model"], "budget": row["budget"], "label_set": row["label_set"],
          "macro_f1": row["pooled_oof"]["macro_f1"],
          "development_coverage": row["pooled_oof"]["development_at_5pct"]["coverage"],
@@ -254,6 +254,18 @@ def replay_budgets(input_dir: Path, output_dir: Path) -> dict:
          "assessment_folds_meeting_5pct": row["pooled_oof"]["folds_meeting_5pct_assessment_error"]}
         for row in cutoff_table
     ])
+    if calibration_only:
+        return report
+
+    output_dir.joinpath("summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    _write_csv(output_dir / "budget-metrics.csv", [
+        {"model": row["model"], "budget": row["budget"], "label_set": row["label_set"],
+         "macro_f1": row["pooled_oof"]["macro_f1"], "error_at_60": row["pooled_oof"]["error_at_60"],
+         "coverage_at_60": row["pooled_oof"]["coverage_at_60"],
+         "fold_error_min": row["pooled_oof"]["fold_error_min_max_at_60"][0],
+         "fold_error_max": row["pooled_oof"]["fold_error_min_max_at_60"][1]}
+        for row in results
+    ])
     _write_csv(output_dir / "fold-metrics.csv", folds)
-    _plot(results, output_dir / "figure-2")
+    _plot(results, output_dir / "figure-3", qwen_errors)
     return report

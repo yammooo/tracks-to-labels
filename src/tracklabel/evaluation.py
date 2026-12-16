@@ -113,7 +113,10 @@ def softmax(logits: np.ndarray) -> np.ndarray:
     return probabilities / probabilities.sum(axis=1, keepdims=True)
 
 
-def _task_probabilities(logits: np.ndarray, binary: bool) -> np.ndarray:
+def _task_probabilities(logits: np.ndarray, binary: bool, *, binary_from_logits: bool = False) -> np.ndarray:
+    if binary and binary_from_logits:
+        # Qwen's archived letter log-probabilities were pooled in log space.
+        return softmax(np.column_stack((np.logaddexp.reduce(logits[:, :3], axis=1), logits[:, 3])))
     probabilities = softmax(logits)
     if not binary:
         return probabilities
@@ -122,12 +125,12 @@ def _task_probabilities(logits: np.ndarray, binary: bool) -> np.ndarray:
     return softmax(binary_logits)
 
 
-def _task_population(tracks: list[dict], binary: bool = False) -> dict:
+def _task_population(tracks: list[dict], binary: bool = False, *, binary_from_logits: bool = False) -> dict:
     validate_tracks(tracks)
     fields = {key: [] for key in ("scores", "predicted", "targets", "weights", "track")}
     for index, row in enumerate(tracks):
         gt = row["gt_valid"]
-        probabilities = _task_probabilities(row["logits"], binary)[gt]
+        probabilities = _task_probabilities(row["logits"], binary, binary_from_logits=binary_from_logits)[gt]
         labels = row["targets"][gt]
         if binary:
             labels = (labels == 3).astype(np.int64)
