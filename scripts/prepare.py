@@ -1,4 +1,4 @@
-"""Preflight frozen E001, E001b and E005 source artifacts without exporting copies."""
+"""Check prepared source tracks, boxes and sensor features before training."""
 
 from __future__ import annotations
 

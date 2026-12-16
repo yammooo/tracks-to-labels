@@ -11,7 +11,6 @@ import time
 import types
 
 import numpy as np
-import torch
 
 from .features import voxel_sample
 
@@ -19,6 +18,7 @@ from .features import voxel_sample
 DINO_REVISION = "6876159a11b4df116f30f667f8c9888617df0751"
 DINO_PTH_SHA256 = "73cec8be7427c8655ceced13ce62f6e20a1fa90d1b4d4a550df17a1144081a7c"
 UTONIA_REVISION = "de1f9deef4ee65e508d74347f8d0eb848d878abb"
+TINY_REVISION = "9457f025e36c7001ee962a542f0d27a5b600e1e7"
 TINY_SHA256 = "e49a1944403d4ec3df459537fb7d5b132326736d0ebdb7c5a74868f3fa50d137"
 
 
@@ -40,6 +40,8 @@ class ImageEncoder:
     """Official DINOv3 ViT-B/16 checkpoint adapter; `code` is its source checkout."""
 
     def __init__(self, code, checkpoint, device="cuda"):
+        import torch
+
         code = _verify_code(code, DINO_REVISION)
         if Path(checkpoint).suffix != ".pth" or _checksum(checkpoint) != DINO_PTH_SHA256:
             raise ValueError("Expected the pinned official DINOv3 ViT-B/16 .pth checkpoint")
@@ -50,6 +52,8 @@ class ImageEncoder:
         self.model.requires_grad_(False).eval().to(self.device)
 
     def descriptors(self, crops, *, patches=False):
+        import torch
+
         enabled = self.device.type == "cuda"
         with torch.inference_mode(), torch.autocast(device_type=self.device.type, dtype=torch.float16, enabled=enabled):
             output = self.model.forward_features(crops.to(self.device))
@@ -72,6 +76,8 @@ class TinyUtoniaEncoder:
     """Pinned Tiny-Utonia PTv3; returns stage-3/5 features and native coordinates."""
 
     def __init__(self, code, checkpoint, device="cuda"):
+        import torch
+
         self.code = _verify_code(code, UTONIA_REVISION)
         if _checksum(checkpoint) != TINY_SHA256:
             raise ValueError("Tiny-Utonia checkpoint SHA-256 mismatch")
@@ -98,6 +104,8 @@ class TinyUtoniaEncoder:
         self.seconds = 0.
 
     def stages(self, native_points, *, grid_origin=None):
+        import torch
+
         points = np.asarray(native_points, dtype=np.float32)
         if points.ndim != 2 or points.shape[1] != 4 or not np.isfinite(points).all():
             raise ValueError("Expected finite full-sweep XYZ+strength points")

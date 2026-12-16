@@ -1,11 +1,11 @@
-"""Build or reuse the pinned E001/E001b preparations and frozen E005 caches."""
+"""Build or reuse source tracks, boxes, and frozen spatial feature caches."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -17,10 +17,8 @@ COMPANION_SRC = REPRODUCTION_ROOT / "src"
 sys.path.insert(0, str(COMPANION_SRC))
 
 from tracklabel.source_preparation import (  # noqa: E402
-    pythonpath_for,
     sha256,
     validate_encoder_assets,
-    validate_research_checkout,
     write_native_input_config,
 )
 
@@ -46,7 +44,6 @@ def _load_paths(path_file: Path, *, include_encoders: bool = False) -> dict[str,
     if not path_file.is_file():
         raise FileNotFoundError(f"Paths file not found: {path_file}")
     result = {
-        "research_repo": _config_path(path_file, "native", "research_repo"),
         "road_index": _config_path(path_file, "native", "road_index", required=False),
         "waymo_root": _config_path(path_file, "native", "waymo_root", required=False),
         "loki_root": _config_path(path_file, "native", "loki_root", required=False),
@@ -79,13 +76,6 @@ def _check_native_paths(paths: dict[str, Path], source: str) -> None:
             raise FileNotFoundError(f"[native].{key} is not a directory: {path}")
 
 
-def _check_research_checkout(path: Path) -> Path:
-    path = validate_research_checkout(path)
-    if not (path / "uv.lock").is_file():
-        raise FileNotFoundError(f"Pinned research checkout has no uv.lock: {path}")
-    return path
-
-
 def _hash_or_none(path: Path) -> str | None:
     return sha256(path) if path.is_file() else None
 
@@ -98,17 +88,17 @@ def _validate_collection(path: Path, source: str) -> dict:
     manifest_path = path / "manifest.json"
     audit_path = path / "audit.json"
     if not manifest_path.is_file() or not audit_path.is_file():
-        raise FileExistsError(f"Existing E001 collection is incomplete; preserving it: {path}")
+        raise FileExistsError(f"Existing track collection is incomplete; preserving it: {path}")
     manifest = _load_json(manifest_path)
     if manifest.get("status") != "complete" or manifest.get("dataset") != source:
-        raise ValueError(f"E001 collection is incomplete or belongs to another dataset: {path}")
+        raise ValueError(f"track collection is incomplete or belongs to another dataset: {path}")
     return manifest
 
 
 def _validate_setup(path: Path, collection: Path, source: str) -> dict:
     setup_path = path / "setup.json"
     if not setup_path.is_file():
-        raise FileExistsError(f"Existing E001 setup is incomplete; preserving it: {path}")
+        raise FileExistsError(f"Existing split plan is incomplete; preserving it: {path}")
     setup = _load_json(setup_path)
     collection_sha = _hash_or_none(collection / "manifest.json")
     if (
@@ -117,14 +107,14 @@ def _validate_setup(path: Path, collection: Path, source: str) -> dict:
         or setup.get("dataset") != source
         or setup.get("collection", {}).get("manifest_sha256") != collection_sha
     ):
-        raise ValueError(f"E001 setup does not match the collection: {path}")
+        raise ValueError(f"split plan does not match the collection: {path}")
     return setup
 
 
 def _validate_bbox(path: Path, collection: Path, setup_path: Path, source: str) -> dict:
     manifest_path = path / "manifest.json"
     if not manifest_path.is_file():
-        raise FileExistsError(f"Existing E001b extension is incomplete; preserving it: {path}")
+        raise FileExistsError(f"Existing box features is incomplete; preserving it: {path}")
     record = _load_json(manifest_path)
     if (
         record.get("status") != "complete"
@@ -133,27 +123,11 @@ def _validate_bbox(path: Path, collection: Path, setup_path: Path, source: str) 
         or record.get("collection", {}).get("manifest_sha256") != _hash_or_none(collection / "manifest.json")
         or record.get("setup", {}).get("sha256") != _hash_or_none(setup_path)
     ):
-        raise ValueError(f"E001b extension does not match the frozen E001 inputs: {path}")
+        raise ValueError(f"box features does not match the frozen track inputs: {path}")
     return record
 
 
-def _run_research(repo: Path, python: Path | None, args: list[str]) -> None:
-    if python is None:
-        command = ["uv", "run", "--locked", "--extra", "cpu", "python", *args]
-    else:
-        command = [str(python), *args]
-    environment = os.environ.copy()
-    previous = environment.get("PYTHONPATH")
-    environment["PYTHONPATH"] = str(repo / "src") + (os.pathsep + previous if previous else "")
-    print("$ " + " ".join(command), flush=True)
-    subprocess.run(command, cwd=repo, env=environment, check=True)
-
-
-def _python_argument(value: Path | None, *, required: bool) -> Path | None:
-    if value is None:
-        if required:
-            raise ValueError("Pass --python with the pinned extractor environment's Python executable")
-        return None
+def _python_argument(value: Path) -> Path:
     value = value.expanduser().absolute()
     if not value.is_file() or not os.access(value, os.X_OK):
         raise FileNotFoundError(f"Python executable not found or not executable: {value}")
@@ -161,68 +135,59 @@ def _python_argument(value: Path | None, *, required: bool) -> Path | None:
 
 
 def build_tracks(args) -> None:
+    from tracklabel.native_source.data.preparation import prepare_collection
+    from tracklabel.native_source.datasets import loki, road_waymo
+    from tracklabel.native_source.population import setup
+    from tracklabel.native_source.prepare_boxes import prepare_bbox_extension
+
     paths = _load_paths(args.paths)
-    repo = _check_research_checkout(paths["research_repo"])
     workspace = args.workspace.expanduser().resolve()
-    python = _python_argument(args.python, required=False)
     sources = SOURCES if args.source == "both" else (args.source,)
 
     for source in sources:
         _check_native_paths(paths, source)
         native_input = paths["road_index"] if source == "road-waymo" else paths["loki_root"]
-        collection = workspace / f"experiments/E001/reader-preparation/{source}"
-        setup_dir = workspace / f"experiments/E001/data-setup/{source}"
+        collection = workspace / f"tracks/{source}"
+        setup_dir = workspace / f"splits/{source}"
         setup_path = setup_dir / "setup.json"
-        bbox = workspace / f"experiments/E001b/bbox-native/{source}"
+        bbox = workspace / f"boxes/{source}"
         collection.parent.mkdir(parents=True, exist_ok=True)
         setup_dir.parent.mkdir(parents=True, exist_ok=True)
         bbox.parent.mkdir(parents=True, exist_ok=True)
 
         if collection.exists():
             _validate_collection(collection, source)
-            print(f"Reusing complete E001 collection: {collection}", flush=True)
+            print(f"Reusing complete track collection: {collection}", flush=True)
         else:
-            command = [
-                "-m", "pedestrian_behavior.data.preparation", "--dataset", source,
-                "--input", str(native_input), "--output", str(collection),
-            ]
             if source == "road-waymo":
-                command.extend(("--waymo-root", str(paths["waymo_root"])))
+                reader = road_waymo.TrackReader(paths["road_index"], paths["waymo_root"])
             else:
-                command.extend(("--loki-transform", str(repo / "configs/loki-transform.json")))
-            _run_research(repo, python, command)
+                reader = loki.TrackReader(paths["loki_root"], REPRODUCTION_ROOT / "configs/loki-transform.json")
+            prepare_collection(reader, collection)
             _validate_collection(collection, source)
 
         if setup_dir.exists():
             _validate_setup(setup_dir, collection, source)
-            print(f"Reusing complete E001 setup: {setup_dir}", flush=True)
+            print(f"Reusing complete split plan: {setup_dir}", flush=True)
         else:
-            _run_research(repo, python, [
-                "-m", "pedestrian_behavior.experiments.e001", "--collection", str(collection),
-                "--native-input", str(native_input), "--output", str(setup_dir),
-            ])
+            setup(collection, native_input, setup_dir, REPRODUCTION_ROOT / "configs/behavior-overrides.json")
             _validate_setup(setup_dir, collection, source)
 
         if bbox.exists():
             _validate_bbox(bbox, collection, setup_path, source)
-            print(f"Reusing complete E001b extension: {bbox}", flush=True)
+            print(f"Reusing complete box features: {bbox}", flush=True)
         else:
-            command = [
-                "scripts/prepare-e001b.py", "--collection", str(collection), "--setup", str(setup_path),
-                "--native-input", str(native_input), "--output", str(bbox),
-            ]
-            if source == "road-waymo":
-                command.extend(("--waymo-root", str(paths["waymo_root"])))
-            _run_research(repo, python, command)
+            prepare_bbox_extension(collection, setup_path, native_input, bbox,
+                                   paths["waymo_root"] if source == "road-waymo" else None)
             _validate_bbox(bbox, collection, setup_path, source)
-        print(f"{source}: E001 tracks/setup and E001b native boxes ready", flush=True)
+        print(f"{source}: tracks and splits and native boxes ready", flush=True)
 
 
 def _verify_prepared(workspace: Path, source: str) -> tuple[Path, Path, Path]:
-    collection = workspace / f"experiments/E001/reader-preparation/{source}"
-    setup_dir = workspace / f"experiments/E001/data-setup/{source}"
+    collection = workspace / f"tracks/{source}"
+    setup_dir = workspace / f"splits/{source}"
     setup_path = setup_dir / "setup.json"
-    bbox = workspace / f"experiments/E001b/bbox-native/{source}"
+    bbox = workspace / f"boxes/{source}"
     _validate_collection(collection, source)
     _validate_setup(setup_dir, collection, source)
     _validate_bbox(bbox, collection, setup_path, source)
@@ -230,33 +195,32 @@ def _verify_prepared(workspace: Path, source: str) -> tuple[Path, Path, Path]:
 
 
 def _cache_output(workspace: Path, source: str, scope: str) -> Path:
-    name = "road-waymo" if source == "road-waymo" else "loki"
-    return workspace / f"experiments/E005/{name}-cache-{scope}"
+    return workspace / f"features/{source}-{scope}"
 
 
 def _validate_cache(path: Path, source: str, scope: str, collection: Path, setup: Path) -> dict:
     manifest_path = path / "manifest.json"
     tracks_path = path / "tracks.json"
     if not manifest_path.is_file() or not tracks_path.is_file():
-        raise FileExistsError(f"Existing E005 cache is incomplete; preserving it: {path}")
+        raise FileExistsError(f"Existing cache is incomplete; preserving it: {path}")
     record = _load_json(manifest_path)
     expected_status = "complete" if scope == "full" else "bounded-native-check"
     if record.get("status") != expected_status:
-        raise ValueError(f"Existing E005 cache has status {record.get('status')!r}, expected {expected_status!r}: {path}")
+        raise ValueError(f"Existing cache has status {record.get('status')!r}, expected {expected_status!r}: {path}")
     if source == "road-waymo":
         if record.get("dataset") != source:
-            raise ValueError(f"E005 cache dataset mismatch: {path}")
+            raise ValueError(f"cache dataset mismatch: {path}")
         population = record.get("population", {})
     else:
         if record.get("dataset") != source or record.get("format") != E005_FORMAT:
-            raise ValueError(f"E005 cache dataset/format mismatch: {path}")
+            raise ValueError(f"cache dataset/format mismatch: {path}")
         population = record.get("population", {})
     if (
         population.get("manifest_sha256") != _hash_or_none(collection / "manifest.json")
         or population.get("setup_sha256") != _hash_or_none(setup)
         or record.get("tracks_sha256") != _hash_or_none(tracks_path)
     ):
-        raise ValueError(f"E005 cache provenance differs from prepared E001 inputs: {path}")
+        raise ValueError(f"cache provenance differs from prepared track inputs: {path}")
     return record
 
 
@@ -274,26 +238,26 @@ def _read_groups(groups_path: Path) -> list[str]:
     return groups
 
 
-def _run_cache(python: Path, repo: Path, workspace: Path, args: dict) -> None:
+def _run_cache(python: Path, workspace: Path, args: dict) -> None:
     environment = os.environ.copy()
-    environment["PYTHONPATH"] = pythonpath_for(repo, COMPANION_SRC)
+    prior = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = str(COMPANION_SRC) + (os.pathsep + prior if prior else "")
     environment["TRACKLABEL_E005_ARGS"] = json.dumps(args, sort_keys=True)
     adapter = "from tracklabel.source_preparation import run_e005_from_environment; run_e005_from_environment()"
     command = [str(python), "-c", adapter]
-    print("$ " + " ".join(command) + f"  # {args['source']} E005 {args['scope']}", flush=True)
-    subprocess.run(command, cwd=repo, env=environment, check=True)
+    print("$ " + " ".join(command) + f"  # {args['source']} {args['scope']}", flush=True)
+    subprocess.run(command, cwd=REPRODUCTION_ROOT, env=environment, check=True)
 
 
 def build_cache(args) -> None:
     paths = _load_paths(args.paths, include_encoders=True)
-    repo = _check_research_checkout(paths["research_repo"])
-    python = _python_argument(args.python, required=True)
+    python = _python_argument(args.python)
     workspace = args.workspace.expanduser().resolve()
     sources = SOURCES if args.source == "both" else (args.source,)
-    if args.groups is not None and args.source == "road-waymo":
-        raise ValueError("--groups applies only to LOKI bounded caches")
+    if args.groups is not None and args.source != "loki":
+        raise ValueError("--groups is only supported for LOKI bounded caches")
     if args.groups is not None and args.scope == "full":
-        raise ValueError("--groups is for bounded verification; full caches use their matching bounded estimate")
+        raise ValueError("--groups is only for bounded verification caches")
     groups_path = args.groups.expanduser() if args.groups is not None else None
     if groups_path is not None and not groups_path.is_absolute():
         groups_path = args.paths.resolve().parent / groups_path
@@ -311,7 +275,7 @@ def build_cache(args) -> None:
             )
             if not estimate_path.is_file():
                 raise FileNotFoundError(
-                    f"Full E005 build needs the matching bounded estimate: {estimate_path}. "
+                    f"Full build needs the matching bounded estimate: {estimate_path}. "
                     "Run cache --scope bounded first."
                 )
             bounded_record = _load_json(estimate_path)
@@ -322,28 +286,24 @@ def build_cache(args) -> None:
                 != _hash_or_none(collection / "manifest.json")
                 or bounded_record.get("population", {}).get("setup_sha256") != _hash_or_none(setup_path)
             ):
-                raise ValueError(f"Bounded E005 estimate does not match {source} prepared inputs: {estimate_path}")
+                raise ValueError(f"Bounded estimate does not match {source} prepared inputs: {estimate_path}")
             estimate = str(estimate_path)
 
         if output.exists():
             _validate_cache(output, source, args.scope, collection, setup_path)
-            print(f"Reusing complete E005 {args.scope} cache: {output}", flush=True)
+            print(f"Reusing complete {args.scope} cache: {output}", flush=True)
             continue
 
         source_keys = ("road_index", "waymo_root") if source == "road-waymo" else ("loki_root",)
         source_paths = {key: paths[key] for key in source_keys}
         assets = validate_encoder_assets(
-            repo, paths["dino_code"], paths["dino_weights"], paths["utonia_code"], paths["tiny_weights"]
+            paths["dino_code"], paths["dino_weights"], paths["utonia_code"], paths["tiny_weights"]
         )
-        probe = write_native_input_config(workspace, repo, source, source_paths, assets)
+        probe = write_native_input_config(workspace, source, source_paths, assets,
+                                          REPRODUCTION_ROOT / "configs/loki-transform.json")
         output.parent.mkdir(parents=True, exist_ok=True)
-        if source == "loki" and args.groups is not None:
-            # The pinned builder records selected groups in its own manifest.
-            groups_value = str(groups_path)
-        else:
-            groups_value = None
+        groups_value = str(groups_path) if groups_path is not None else None
         run_args = {
-            "research_repo": str(repo),
             "workspace": str(workspace),
             "source": source,
             "scope": args.scope,
@@ -355,32 +315,31 @@ def build_cache(args) -> None:
             "groups": groups_value,
             "estimate": estimate,
         }
-        _run_cache(python, repo, workspace, run_args)
+        _run_cache(python, workspace, run_args)
         record = _validate_cache(output, source, args.scope, collection, setup_path)
         if source == "road-waymo" and args.scope == "bounded" and record.get("verified") is not True:
-            raise ValueError("Bounded ROAD E005 cache did not pass the builder's parity check")
-        print(f"{source}: E005 {args.scope} cache ready: {output}", flush=True)
+            raise ValueError("Bounded ROAD cache did not pass the builder's parity check")
+        print(f"{source}: {args.scope} cache ready: {output}", flush=True)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="stage", required=True)
 
-    tracks = subparsers.add_parser("tracks", help="Build or reuse E001 tracks, setup, and E001b native boxes")
+    tracks = subparsers.add_parser("tracks", help="Build or reuse native tracks, setup, and image-box inputs")
     tracks.add_argument("--paths", type=Path, default=Path("paths.toml"))
-    tracks.add_argument("--workspace", type=Path, required=True, help="Outputs root holding experiments/E001, E001b, and E005")
+    tracks.add_argument("--workspace", type=Path, required=True, help="Directory for tracks, splits, boxes, and features")
     tracks.add_argument("--source", choices=("road-waymo", "loki", "both"), required=True)
-    tracks.add_argument("--python", type=Path, help="Optional Python executable for the pinned research checkout")
     tracks.set_defaults(func=build_tracks)
 
-    cache = subparsers.add_parser("cache", help="Build a bounded estimate or full frozen E005 spatial cache")
+    cache = subparsers.add_parser("cache", help="Build a bounded estimate or full frozen spatial feature cache")
     cache.add_argument("--paths", type=Path, default=Path("paths.toml"))
-    cache.add_argument("--workspace", type=Path, required=True, help="Outputs root with complete E001/E001b preparations")
+    cache.add_argument("--workspace", type=Path, required=True, help="Directory containing prepared tracks, splits, and boxes")
     cache.add_argument("--source", choices=("road-waymo", "loki", "both"), required=True)
     cache.add_argument("--scope", choices=("bounded", "full"), default="bounded")
     cache.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
-    cache.add_argument("--python", type=Path, required=True, help="Python executable in the pinned E005 extractor environment")
-    cache.add_argument("--groups", type=Path, help="JSON list of LOKI groups for a bounded verification build")
+    cache.add_argument("--python", type=Path, required=True, help="Python executable with pinned CUDA encoder dependencies")
+    cache.add_argument("--groups", type=Path, help="JSON list of scenario/clip IDs for a bounded cache")
     cache.add_argument("--estimate", type=Path, help="Matching bounded manifest for a full build; defaults beside the full cache")
     cache.set_defaults(func=build_cache)
 
