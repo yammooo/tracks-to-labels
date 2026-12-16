@@ -156,8 +156,8 @@ class UtoniaReadout(SpatialReadout):
         return [torch.cat((a, b)) for a, b in zip(h3, h5, strict=True)]
 
 
-class E005Model(nn.Module):
-    """E005 input-to-logit path for one frozen-feature arm and temporal block."""
+class MultimodalLabeler(nn.Module):
+    """Track-feature, RGB and point-cloud branches with a temporal label head."""
 
     def __init__(self, profile: dict, arm: str = "g-rgb-utonia", temporal: str = "bilstm-96"):
         super().__init__()
@@ -165,8 +165,6 @@ class E005Model(nn.Module):
             raise ValueError(f"Unknown E005 arm: {arm}")
         if temporal not in TEMPORAL_BLOCKS:
             raise ValueError(f"Unknown E005 temporal block: {temporal}")
-        if temporal == "framewise-mlp" and arm != "g-rgb-utonia":
-            raise ValueError("framewise-mlp is supported only for the full E005 arm")
         if (not isinstance(profile, dict) or profile.get("frame_chunk", 0) < 1
                 or profile.get("frame_tokens", 0) < 1 or profile.get("ordinary_tokens", 0) < 1):
             raise ValueError("Expected positive frame_chunk, frame_tokens and ordinary_tokens profile limits")
@@ -321,9 +319,13 @@ class E005Model(nn.Module):
 
 
 def build_model(profile: dict, arm: str = "g-rgb-utonia",
-                temporal: str = "bilstm-96") -> E005Model:
-    """Construct an E005 arm; caller loads weights and sets eval mode."""
-    return E005Model(profile, arm=arm, temporal=temporal)
+                temporal: str = "bilstm-96") -> MultimodalLabeler:
+    """Construct a labeler arm; caller loads weights and sets its mode."""
+    return MultimodalLabeler(profile, arm=arm, temporal=temporal)
+
+
+# The old name remains available for scripts that import paper-era identifiers.
+E005Model = MultimodalLabeler
 
 
 def collate_tracks(samples: list[dict]) -> dict[str, object]:

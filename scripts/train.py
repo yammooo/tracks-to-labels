@@ -14,6 +14,8 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    parser.add_argument("--custom", action="store_true",
+                        help="Allow non-paper batch sizes and source/model combinations")
     parser.add_argument("--smoke", action="store_true", help="Run one optimizer update and bounded validation")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

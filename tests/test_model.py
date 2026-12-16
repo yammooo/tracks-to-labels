@@ -128,6 +128,13 @@ class E005ModelTests(unittest.TestCase):
         self.assertIn("temporal.layers.0.weight", framewise.state_dict())
         self.assertNotIn("temporal.lstm.weight_ih_l0", framewise.state_dict())
 
+    def test_framewise_model_accepts_track_only_arm(self):
+        sample = _sample(2, [False, False], [False, False], arm="g")
+        model = build_model(self.profile, arm="g", temporal="framewise-mlp").eval()
+        with torch.inference_mode():
+            logits = model(collate_tracks([sample]))
+        self.assertEqual(tuple(logits.shape), (1, 2, 4))
+
     def test_framewise_initialization_preserves_other_seeded_weights(self):
         torch.manual_seed(404)
         bilstm = build_model(self.profile)

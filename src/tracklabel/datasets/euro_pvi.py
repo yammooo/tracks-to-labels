@@ -174,7 +174,7 @@ class EuroPVIAdapter:
 
             image_path = next(iter(image_paths), None) or native.get("rgb")
             crops, crop_refs = [], []
-            if image_path:
+            if image_path and dino is not None:
                 with Image.open(self.root / image_path) as image:
                     image = image.convert("RGB")
                     if image.size != IMAGE_SIZE:
@@ -199,7 +199,7 @@ class EuroPVIAdapter:
                         record["rgb_valid"][slot] = True
 
             lidar_path = next(iter(lidar_paths), None) or native.get("lidar")
-            if not lidar_path:
+            if not lidar_path or tiny is None:
                 continue
             if self.native is not None:
                 from .euro_pvi_sensors import read_depth_points

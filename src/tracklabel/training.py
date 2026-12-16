@@ -178,13 +178,17 @@ def train(args):
         recipe["seed"] = args.seed
     if args.epochs is not None:
         recipe["epochs"] = args.epochs
-    if recipe["epochs"] <= 0 or recipe["batch_tracks"] != 64:
-        raise ValueError("Expected positive epochs and the paper's 64-track updates")
+    if recipe["epochs"] <= 0 or recipe["batch_tracks"] <= 0:
+        raise ValueError("Expected positive epochs and batch size")
+    if not args.custom and recipe["batch_tracks"] != 64:
+        raise ValueError("Paper runs use 64-track updates. Pass --custom to change the batch size")
     arm, temporal = ARMS[args.inputs], TEMPORAL[args.temporal]
-    if (args.source == "joint" or args.temporal == "framewise") and args.inputs != "full":
+    if not args.custom and (args.source == "joint" or args.temporal == "framewise") and args.inputs != "full":
         raise ValueError("The paper uses all inputs for joint training and for the framewise comparison")
-    if args.source == "joint" and args.temporal == "framewise":
-        raise ValueError("The framewise comparison is single-source")
+    if not args.custom and args.source == "joint" and args.temporal == "framewise":
+        raise ValueError("The paper's framewise comparison is single-source")
+    if args.source == "joint" and recipe["batch_tracks"] % 2:
+        raise ValueError("Joint updates require an even batch size to balance both sources")
     settings = config[args.source].copy()
     if "utonia" not in arm:
         settings["microbatch_tracks"] = settings.get("microbatch_tracks_without_lidar", settings["microbatch_tracks"])
@@ -193,7 +197,8 @@ def train(args):
     device = torch.device(args.device)
     torch.set_num_threads(2)
     seed_training(recipe["seed"])
-    if device.type == "cuda" and settings.get("aalto_allocator_cap") and torch.cuda.get_device_name() == "NVIDIA GeForce RTX 4080 Laptop GPU":
+    cap_allocator = settings.get("cap_rtx4080_allocator", settings.get("aalto_allocator_cap", False))
+    if device.type == "cuda" and cap_allocator and torch.cuda.get_device_name() == "NVIDIA GeForce RTX 4080 Laptop GPU":
         free, total = torch.cuda.mem_get_info()
         cap = min(int(.89 * total), free - 768 * 1024**2)
         if cap < 11_000_000_000:
@@ -234,6 +239,7 @@ def train(args):
             provenance[name] = {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in manifests.items()}
         run = {"source": args.source, "arm": arm, "temporal": temporal, "normalization": normalization,
                "training_config": recipe, "execution": settings, "warmup_updates": warmup,
+               "paper_recipe": not args.custom,
                "trainable_parameters": sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad),
                "input_sha256": provenance,
                "populations": {source: {split: len(datasets[source, split]) for split in ("training", "validation")}

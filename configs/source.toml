@@ -15,7 +15,7 @@ eps = 0.00000001
 [road-waymo]
 microbatch_tracks = 2
 prefetch = 2
-aalto_allocator_cap = true
+cap_rtx4080_allocator = true
 
 [road-waymo.profile]
 frame_chunk = 8
@@ -37,7 +37,7 @@ ordinary_tokens = 65536
 [joint]
 microbatch_tracks = 2
 prefetch = 4
-aalto_allocator_cap = true
+cap_rtx4080_allocator = true
 
 [joint.profile]
 frame_chunk = 8
