@@ -15,7 +15,16 @@ uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
   --output outputs/euro-pvi --fit-heads
 ```
 
-Use `euro-pvi-extract.toml` from the checkpoint bundle. The command reads RGB and depth in place, extracts all three original heads' predictions and embeddings, and runs the 60 CPU head fits. It writes the five-fold metrics and plot under `outputs/euro-pvi/head-fits/replay/`. For a quick GPU check, replace `--fit-heads` with `--sequences train/0067 train/0158 train/0339` and use a fresh output directory.
+Use the release config `euro-pvi-extract.toml`. The command reads RGB and depth in place, extracts all three original heads' predictions and embeddings, and runs the 60 CPU head fits. It writes the five-fold metrics and plot under `outputs/euro-pvi/head-fits/replay/`. For a quick GPU check, replace `--fit-heads` with `--sequences train/0067 train/0158 train/0339` and use a fresh output directory.
+
+The official-data run on Aalto matched the prepared-data logits and embeddings for all 1,000 tracks across the three models. The 60 head fits reproduced the budget, cutoff, and fold-level metric tables exactly.
+
+Run the Learn then Test review workload and the ROAD per-class coverage table from the predictions you generated.
+
+```bash
+uv run --locked python scripts/reproduce.py workload --inputs outputs/euro-pvi/head-fits --output outputs/euro-pvi/workload
+uv run --locked python scripts/reproduce.py class-coverage --inputs outputs/euro-pvi/head-fits --output outputs/euro-pvi/class-coverage
+```
 
 ## Replay saved results on CPU
 
