@@ -2,50 +2,70 @@
 
 *Automatic Pedestrian Behavior Annotation Across Datasets*
 
-Given a pedestrian track, the labeler uses the full timeline to predict behavior at each timestep. We use held-out validation tracks to set a confidence cutoff. A reviewer fills gaps and can correct prefilled labels. A track bypasses review when every timestep passes the cutoff.
+Given a pedestrian track, the model uses past and future observations to label each timestep as **Moving**, **Stopped**, **Waiting to cross**, or **Crossing**. It combines motion and box measurements, camera images, and 3D points. For binary annotation, we combine the first three probabilities into **Not crossing**.
 
-![Overview of the pedestrian labeling and review workflow](docs/overview.svg)
+![From pedestrian tracks to automatically accepted labels and human review](docs/overview.svg)
 
-The original ROAD-Waymo head produced the following results on the 1,000-track Euro-PVI benchmark with five-fold Learn then Test calibration.
+On 1,000 Euro-PVI tracks, the ROAD-Waymo model gave the following results with its original classifier. We used labeled validation tracks to choose confidence cutoffs with Learn then Test (LTT). No Euro-PVI labels were used to fit this classifier.
 
-| Task | Track-weighted timestep coverage | Error among accepted labels | Tracks bypassing review |
+| Task | Coverage | Error among accepted labels | Tracks bypassing review |
 |---|---:|---:|---:|
 | Binary crossing | 84.92% | 2.76% | 708 / 1,000 |
 | Four-state behavior | 29.11% | 3.64% | 103 / 1,000 |
 
+Coverage measures accepted timesteps, giving each track equal total weight. A track bypasses review only if **every** scored timestep is accepted.
+
 ## Quick start on CPU
 
-Get the 30 MB `paper-replay.tar.gz` from the [artifact page](DATA.md#paper-artifacts) and place it in `artifacts/`. Run from the repository root with [uv](https://docs.astral.sh/uv/).
+To verify the numbers above, you need [uv](https://docs.astral.sh/uv/), Git and **one 30 MB download**. The replay uses saved predictions and timing records. It requires no GPU, model weights or raw datasets.
+
+Clone the repository once. If you already have a checkout, open a terminal in its root directory and run only the last two commands.
+
+```bash
+git clone https://github.com/yammooo/tracks-to-labels.git
+cd tracks-to-labels
+mkdir -p artifacts
+uv sync --locked
+```
+
+[Obtain the replay bundle](DATA.md#paper-artifacts) and save it as `artifacts/paper-replay.tar.gz`. Then run the following commands from the repository root.
 
 ```bash
 tar -xzf artifacts/paper-replay.tar.gz -C artifacts
-uv sync --locked
-uv run --locked python scripts/reproduce.py all --inputs artifacts/paper-replay --output outputs/paper
+uv run --locked python scripts/reproduce.py all \
+  --inputs artifacts/paper-replay --output outputs/paper
 uv run --locked python scripts/check-results.py outputs/paper
 ```
 
-This regenerates the paper results from saved predictions and timing records. It needs no GPU, raw sensor data, or model weights. Choose an empty output directory.
+The check should print `Headline paper results match.` Open `outputs/paper/workload.csv` for the table above or `outputs/paper/figure-3.pdf` for the effect of adding labeled tracks. Use a new output directory for each experiment to keep results separate.
 
 ## Reproduce a specific result
 
-Use one of these names in place of `all`. CSV rates are fractions unless the column ends in `_pct`.
+For example, to compare input modalities in Table 2, run this after extracting the replay bundle.
 
-| Command | Output |
-|---|---|
-| `temporal` | `table-1-temporal.csv` |
-| `modalities` | `table-2-modalities.csv` |
-| `baselines` | `table-3-baselines.csv` from archived Qwen outputs and adapted-rule counts |
-| `calibration` | `table-4-calibration.csv` |
-| `timing` | `table-5-timing.csv` and `table-5-timing-projection.csv` |
-| `budgets` | `figure-3.pdf`, `figure-3.png`, budget metrics and Table 4 |
-| `workload` | `workload.csv`, `waiting-to-cross.csv`, and the LTT per-class table |
-| `supplement` | Source transfer and 100-track per-class results under `supplement/` |
+```bash
+uv run --locked python scripts/reproduce.py modalities \
+  --inputs artifacts/paper-replay --output outputs/modalities
+```
 
-The baseline replay recomputes scores from saved results. It does not run Qwen inference or derive the adapted rule's road masks.
+Open `outputs/modalities/table-2-modalities.csv`. To generate a different result, change the argument immediately after `scripts/reproduce.py` from `modalities` to a name below and choose a new `--output` directory.
+
+| Argument | What it measures | Main output |
+|---|---|---|
+| `temporal` | Framewise vs. temporal classification | `table-1-temporal.csv` |
+| `modalities` | Track features, RGB and 3D points | `table-2-modalities.csv` |
+| `baselines` | ROAD, Qwen and the adapted Tsiakas rule | `table-3-baselines.csv` |
+| `calibration` | Held-out performance of validation-selected cutoffs | `table-4-calibration.csv` |
+| `timing` | Annotation times and projected savings | `table-5-timing.csv`, `table-5-timing-projection.csv` |
+| `budgets` | Classifier fitting with 0 to 250 target tracks | `figure-3.pdf`, `budget-metrics.csv` and Table 4 |
+| `workload` | Review workload and waiting-to-cross outcomes | `workload.csv`, `waiting-to-cross.csv`, `supplement/ltt-per-class.csv` |
+| `supplement` | Source transfer and per-class scores after fitting on 100 tracks | `supplement/source-transfer.csv`, `supplement/road-e11-100-per-class.csv` |
+
+The baseline comparison uses saved Qwen scores and per-fold counts from the adapted rule. Repeating VLM inference, generating road masks and running the human study are outside the replay.
 
 ## Refit classifiers on CPU
 
-Extract `embeddings.tar.gz`, the three checkpoint ZIPs, and `euro-pvi-protocol.tar.gz` into `artifacts/` as shown in the [artifact layout](DATA.md#paper-artifacts). This refits only the linear classifiers for the three source models on the saved fold subsets. It uses 200 additional labeled tracks per rotation for validation.
+Choose this to repeat the learning experiment on Euro-PVI without extracting sensor features. [Download and unpack](DATA.md#paper-artifacts) the embeddings, Euro-PVI protocol and three model checkpoints. No raw datasets are needed.
 
 ```bash
 uv run --locked --extra head-fit python scripts/adapt.py \
@@ -55,27 +75,18 @@ uv run --locked --extra head-fit python scripts/adapt.py \
   --output outputs/head-fits
 ```
 
-The runner saves fitted weights, predictions, and metric tables in `outputs/head-fits/`. Use the CPU replay bundle for the full manuscript figure with the Qwen reference.
-We verified that the archived embeddings reproduce the pooled budget and calibration tables after all 60 fits.
+This fits the final linear classifier on 25, 50, 100 and 250 tracks for each of three models and five folds (60 fits). The zero-track result uses the original classifier. Each rotation reserves another 200 labeled tracks for validation and 200 for evaluation.
+
+Read `outputs/head-fits/fits.json` for the fit records and `outputs/head-fits/replay/budget-metrics.csv` for pooled results. The quick start also includes the Qwen reference lines in Figure 3.
 
 ## Evaluate Euro-PVI
 
-For inference, get [Euro-PVI, the paper protocol, and the two frozen encoders](DATA.md#euro-pvi-benchmark-inputs). Copy [paths.example.toml](paths.example.toml) to `paths.toml`, then fill in the dataset, encoder, and checkpoint paths. Set up the [CUDA environment](TRAINING.md#gpu-environment).
-
-```bash
-export PYTHONPATH="$PWD/src"
-"$gpu_python" scripts/extract.py --paths paths.toml \
-  --config artifacts/euro-pvi-extract.toml --output outputs/euro-pvi --fit-heads
-```
-
-This reads the official RGB and depth in place, runs the three published models and fits the target heads. For a small GPU check, use `--sequences train/0067 train/0158 train/0339` in place of `--fit-heads` and a fresh output directory.
-
-We verified the official-data path against the prepared benchmark. Shared extraction matched across both layouts for all 1,000 tracks. Compared with the archived paper predictions, regenerating the encoder outputs changed pooled error at 60% coverage by at most 0.013 percentage points.
+To run the three pretrained models on original camera and depth data, follow the [GPU evaluation walkthrough](TRAINING.md#evaluate-the-paper-models). Start with three sequences before running all 1,000 tracks. Euro-PVI is the only raw dataset required. The guide lists the necessary model files and encoders.
 
 ## Train and evaluate your own model
 
-The [training guide](TRAINING.md) covers cache preparation, source training, and evaluating a newly trained checkpoint on the same Euro-PVI folds. The [model implementation](src/tracklabel/model.py) contains the three branches, spatial pooling, temporal model and classifier.
+The [training guide](TRAINING.md#prepare-the-source-datasets) takes you from ROAD-Waymo or LOKI to trained weights and [evaluation on Euro-PVI](TRAINING.md#evaluate-a-new-checkpoint). To change the architecture, start with [MultimodalLabeler](src/tracklabel/model.py). The [training recipe](configs/source.toml) sets the optimizer and batch sizes.
 
-## Build source caches
+## Reproducibility checks
 
-The [source preparation instructions](TRAINING.md#prepare-the-source-datasets) list the ROAD-Waymo and LOKI inputs and build commands. [DATA.md](DATA.md) describes the native layouts and artifact access.
+All 60 CPU refits from the supplied embeddings reproduced the pooled fitting-budget and calibration tables exactly. Running the frozen encoders again on the official Euro-PVI data changed pooled error at 60% coverage by at most 0.013 percentage points compared with the saved paper predictions. See [source preparation checks](TRAINING.md#verification-scope) for the extent of training verification.

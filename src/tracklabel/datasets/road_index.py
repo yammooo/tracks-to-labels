@@ -424,7 +424,7 @@ def main(argv=None):
     parser.add_argument("--road-root", type=Path, required=True)
     parser.add_argument("--waymo-root", type=Path, required=True)
     parser.add_argument("--mapping-json", type=Path, required=True,
-                        help="Private verified ROAD clip/frame mapping JSON")
+                        help="ROAD clip and frame mapping JSON from the paper artifacts")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--clip", help="Build one ROAD clip for a bounded parity check")
     args = parser.parse_args(argv)

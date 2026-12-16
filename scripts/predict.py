@@ -1,4 +1,4 @@
-"""Reproduce the ROAD checkpoint's zero-fit predictions on Euro-PVI."""
+"""Predict Euro-PVI behavior with the paper ROAD model or a newly trained checkpoint."""
 
 import argparse
 from pathlib import Path

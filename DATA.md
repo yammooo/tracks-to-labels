@@ -1,19 +1,46 @@
-# Data and artifacts
+# Data and model files
+
+Choose one workflow. Each row lists everything you need to obtain for that step. A **checkpoint** contains learned model weights. An **embedding** is the vector the model passes to its final classifier.
+
+| Goal | Files from the authors | Other downloads |
+|---|---|---|
+| Recompute the paper tables and Figure 3 | Replay bundle | None |
+| Fit new classifiers on saved embeddings | Embeddings, protocol, three checkpoints | None |
+| Run all three models on Euro-PVI | Protocol, three checkpoints, extraction settings | Euro-PVI, both frozen encoders |
+| Train on ROAD-Waymo | Frame mapping | ROAD-Waymo annotations, Waymo Perception, both encoders |
+| Train on LOKI | None | LOKI, both encoders |
+| Evaluate your own full model | Protocol | Euro-PVI, both encoders |
 
 ## Paper artifacts
 
-The bundles below are staged for the paper release. Check [GitHub Releases](https://github.com/yammooo/tracks-to-labels/releases) for published downloads. Until a bundle is posted, request it from the authors via the [repository issue tracker](https://github.com/yammooo/tracks-to-labels/issues). For the ROAD frame mapping, mention which ROAD and Waymo releases you have access to. Access to derived artifacts follows the relevant dataset terms.
+The bundles are staged for release. Check [GitHub Releases](https://github.com/yammooo/tracks-to-labels/releases) first. If a file is unavailable, [request it from the authors](https://github.com/yammooo/tracks-to-labels/issues/new) by filename. For the frame mapping, mention the ROAD and Waymo versions you can access. Do not post credentials or dataset files in an issue.
 
-| File | Required for | Contents |
+| Bundle | Filename | Contents |
 |---|---|---|
-| `paper-replay.tar.gz` (30 MB) | CPU quick start | Prediction archives for Figure 3 and Tables 1–4, adapted-rule counts, and de-identified timing counts for Table 5. |
-| `euro-pvi-protocol.tar.gz` (0.5 MB) | GPU evaluation and CPU head fitting | The paper's annotations, sensor alignment sidecar, five folds, and fitting subsets. |
-| `road-full-e11.zip`, `loki-full-e8.zip`, `joint-plain-e6.zip` (about 3 MB each) | GPU evaluation and CPU head fitting | The three paper labeler weights with source normalization. The ROAD and joint archives include their Waymo license and attribution. |
-| `euro-pvi-extract.toml` | GPU evaluation | The inference settings and checksums for the distributed checkpoint files. |
-| `embeddings.tar.gz` (22 MB) | CPU head fitting | The three models' frozen Euro-PVI embeddings and original logits, with a manifest referencing the checkpoint ZIPs above. |
-| `road-waymo-mapping.tar.gz` (1.5 MB) | Build ROAD-Waymo inputs from native data | The verified ROAD clip/frame to Waymo segment/timestamp lookup. |
+| Replay | `paper-replay.tar.gz` (30 MB) | Predictions, reference labels, evaluation masks, rule counts and anonymized timing records |
+| Embeddings | `embeddings.tar.gz` (22 MB) | 128-dimensional vectors and original classifier scores for all three models |
+| Protocol | `euro-pvi-protocol.tar.gz` (0.5 MB) | Behavior labels, sensor alignment, five folds and fitting subsets |
+| Checkpoints | `road-full-e11.zip`, `loki-full-e8.zip`, `joint-plain-e6.zip` (about 3 MB each) | ROAD, LOKI and joint weights with their training normalization statistics |
+| Extraction settings | `euro-pvi-extract.toml` | Model settings and expected checkpoint checksums |
+| Frame mapping | `road-waymo-mapping.tar.gz` (1.5 MB) | ROAD frame IDs matched to Waymo segments and timestamps |
 
-Download `SHA256SUMS` with the assets and use `sha256sum -c SHA256SUMS` from the directory with the downloaded files. Use file-specific checksums if you downloaded a subset. Extract the archives under `artifacts/` as siblings.
+From the repository root, run `mkdir -p artifacts`. Save the files for your workflow and the accompanying `SHA256SUMS` in that directory. On Linux, check the downloaded files and unpack them once with the following commands. The loops skip missing archives, so you can download a subset. Stop if a checksum fails.
+
+```bash
+(
+  set -e
+  cd artifacts
+  sha256sum --check --ignore-missing SHA256SUMS
+  for file in *.tar.gz; do
+    if [ -f "$file" ]; then tar -xzf "$file"; fi
+  done
+  for file in *.zip; do
+    if [ -f "$file" ]; then unzip -n "$file"; fi
+  done
+)
+```
+
+Check the entries for your workflow. Keep the filenames and directory structure so the scripts can find the checkpoints.
 
 ```text
 artifacts/
@@ -27,45 +54,92 @@ artifacts/
   road-waymo-mapping/mapping.json
 ```
 
-The replay uses scored timelines stored as pickle-free NPZ archives. These contain four-state logits, reference labels, valid-timestep masks, and track and recording identifiers. The Qwen file contains its archived first-token class scores. The Tsiakas file contains track-weighted counts by evaluation fold. Timing rows have no track identifiers and store active seconds and agreement counts.
+For CPU workflows, return to the [replay](README.md#quick-start-on-cpu) or [classifier fitting](README.md#refit-classifiers-on-cpu) instructions. Neither needs a paths file.
 
-The embedding archives store 128-D post-normalization features, original logits, and aligned references. Their three storage partitions together cover all 1,000 tracks. The same saved plan defines all five fit, validation, and evaluation rotations. The fitter verifies the embedding and checkpoint checksums.
+## Configure data paths
+
+For GPU workflows, copy [paths.example.toml](paths.example.toml) to `paths.toml` once. Edit only the entries needed for your workflow. Paths are absolute or relative to the directory holding `paths.toml`. Keep top-level entries above the first bracketed section. The template already points to the extracted paper files and the default training outputs.
 
 ## Euro-PVI benchmark inputs
 
-Request the original Euro-PVI release through the [provider's access form](https://www.mpi-inf.mpg.de/departments/computer-vision-and-machine-learning/research/euro-pvi-dataset/request-access-to-euro-pvi-dataset). In [paths.example.toml](paths.example.toml), set `euro_pvi` to the extracted `Euro_PVI/` root with `traj_data/train.json` and `raw_data/seq_train/<sequence>/{images,depth}/`. The loader reads WebP images, camera-registered OpenEXR depth, and trajectory positions in place.
+Request [Euro-PVI from its provider](https://www.mpi-inf.mpg.de/departments/computer-vision-and-machine-learning/research/euro-pvi-dataset/request-access-to-euro-pvi-dataset). Set `euro_pvi` to the directory containing **both** `traj_data` and `raw_data`. For example, if you set `euro_pvi = "/data/Euro_PVI"`, the loader expects the following layout.
 
-Set `euro_pvi_protocol` to the extracted paper label bundle. `reference-labels.csv` joins to the official data by split, sequence, pedestrian instance ID and frame. It contains the behavior labels and tracked boxes. `camera-frames.csv` supplies matching sensor timestamps, availability flags, and fitted camera yaw. `protocol/fold-plan.json` and the per-fold subset files define the target splits and fitting tracks. Raw sensor files come from the upstream release.
+```text
+/data/Euro_PVI/
+  traj_data/train.json
+  raw_data/seq_train/
+    0067/images/
+    0067/depth/
+    ...
+```
 
-For an existing prepared `ped_intention_1000/` folder, use it for `euro_pvi`, omit `euro_pvi_protocol`, and supply `fold_plan` explicitly.
+Keep `euro_pvi_protocol = "artifacts/euro-pvi-protocol"`. The loader uses `reference-labels.csv` to match annotations and boxes by split, sequence, pedestrian ID and frame. It reads sensor timestamps, availability and camera yaw from `camera-frames.csv`. The loader selects the 1,000 benchmark tracks automatically. Leave the original images, depth files and trajectories in place.
 
 ## Frozen encoders
 
-The GPU workflows need the pinned upstream encoder code and weights. Set both code directories and weight filenames in `paths.toml`. [GPU environment](TRAINING.md#gpu-environment)
+The image encoder (DINOv3) and point-cloud encoder (Tiny-Utonia) stay fixed during training. You need their code and weights to create sensor features or run inference from raw data. You can skip these downloads when training from a completed feature cache.
 
-| Encoder | Code and weights |
-|---|---|
-| DINOv3 ViT-B/16 | Code [6876159](https://github.com/facebookresearch/dinov3/tree/6876159a11b4df116f30f667f8c9888617df0751) and the official LVD-1689M checkpoint `dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth`. Request weights through the [DINOv3 model page](https://github.com/facebookresearch/dinov3#pretrained-models). |
-| Tiny-Utonia | Code [de1f9de](https://github.com/Pointcept/Utonia/tree/de1f9deef4ee65e508d74347f8d0eb848d878abb) and `utonia_tiny.pth` [weight revision 9457f02](https://huggingface.co/Pointcept/Utonia/tree/9457f025e36c7001ee962a542f0d27a5b600e1e7). |
+From the repository root, clone the two source trees at the revisions used for the paper. Keep them unmodified because the loader verifies the Git revisions and weight files.
+
+```bash
+mkdir -p artifacts/encoders
+git clone https://github.com/facebookresearch/dinov3.git artifacts/encoders/dinov3
+git -C artifacts/encoders/dinov3 checkout --detach 6876159a11b4df116f30f667f8c9888617df0751
+git clone https://github.com/Pointcept/Utonia.git artifacts/encoders/Utonia
+git -C artifacts/encoders/Utonia checkout --detach de1f9deef4ee65e508d74347f8d0eb848d878abb
+```
+
+1. Request the **ViT-B/16 LVD-1689M** checkpoint from [DINOv3](https://github.com/facebookresearch/dinov3#pretrained-models). Save `dinov3_vitb16_pretrain_lvd1689m-73cec8be.pth` in `artifacts/encoders/`.
+2. Download `utonia_tiny.pth` from the [pinned Utonia revision](https://huggingface.co/Pointcept/Utonia/tree/9457f025e36c7001ee962a542f0d27a5b600e1e7) into the same directory.
+
+The defaults for `dino_code`, `dino_weights`, `utonia_code` and `tiny_weights` match these locations. If you already have the files elsewhere, point those four entries at your copies.
 
 ## Native source preparation inputs
 
-| Dataset | Required layout |
-|---|---|
-| ROAD-Waymo | `road_waymo_trainval_v1.0.json` and Waymo Perception v2.0.1. Under Waymo's `training/`, keep matching segment Parquet files in `camera_image`, `camera_box`, `camera_calibration`, `vehicle_pose`, `lidar`, `lidar_pose`, `lidar_calibration`, `lidar_box` and `camera_to_lidar_box_association`. [ROAD-Waymo project](https://github.com/salmank255/Road-waymo-dataset) · [Waymo dataset downloads](https://waymo.com/open/download/) |
-| LOKI | The 644-scenario release with flat `scenario_*` folders containing `image_*.png`, `label2d_*.json`, `label3d_*.txt`, `pc_*.ply` and `odom_*.txt`. [LOKI dataset](https://usa.honda-ri.com/loki) |
+For single-source training, download only the dataset you plan to use. For joint training, prepare both separately. The following examples assume you keep raw datasets under `/data`. Substitute your own locations in the commands and in the `[native]` section of `paths.toml`.
 
-ROAD also needs the verified frame mapping from the artifact table. The `mapping.json` SHA-256 is `941eb0c3b28b7ecde2656020c143b4b4eb00f1e01ec241be7feba80ccce906b6`. The 798 annotated ROAD clips use their own IDs. The mapping links them to the native Waymo camera timestamps, and the index uses Waymo's camera-to-LiDAR association to link pedestrian boxes.
+### ROAD-Waymo
+
+Download the [ROAD-Waymo annotations](https://github.com/salmank255/Road-waymo-dataset) and [Waymo Perception v2.0.1](https://waymo.com/open/download/). Keep the ROAD JSON and the Waymo training components in separate directories.
+
+```text
+/data/road_waymo/road_waymo_trainval_v1.0.json
+/data/waymo-v2.0.1/training/
+  camera_image/
+  camera_box/
+  camera_calibration/
+  vehicle_pose/
+  lidar/
+  lidar_pose/
+  lidar_calibration/
+  lidar_box/
+  camera_to_lidar_box_association/
+```
+
+Each component directory must contain the matching segment Parquet files. Set `waymo_root = "/data/waymo-v2.0.1"`, one level above `training/`. Leave `road_index` at its default. The [index command](TRAINING.md#prepare-the-source-datasets) takes the ROAD directory separately and uses the frame mapping to align all 798 annotated clips with Waymo timestamps.
+
+### LOKI
+
+Obtain the 644-scenario [LOKI dataset](https://usa.honda-ri.com/loki). Set `loki_root` to the directory containing the scenario folders. Each scenario must contain the following files directly.
+
+```text
+/data/loki_data/scenario_*/
+  image_*.png
+  label2d_*.json
+  label3d_*.txt
+  pc_*.ply
+  odom_*.txt
+```
 
 ## Source training inputs
 
-The trainer expects 4,380 train and 1,110 validation tracks for ROAD-Waymo, and 8,574 train and 1,861 validation tracks for LOKI. Splits are grouped by ROAD clip and LOKI scenario. The [training recipe](configs/source.toml) contains the optimizer, warmup, stopping and microbatch settings.
+[Source preparation](TRAINING.md#prepare-the-source-datasets) writes four sets of files per dataset. Keep the defaults under `[road-waymo]` and `[loki]` if you use `outputs/native`. If you move a prepared dataset, update all four paths together.
 
-| Path key | Contents |
+| Key | What the trainer reads |
 |---|---|
-| `collection` | `manifest.json` and `tracks/*.npz` with kinematics and native annotations on the 5 Hz grid. |
-| `setup` | `setup.json` with grouped splits, train normalization, and verified annotation overrides. |
-| `bbox` | Manifest and aligned native 2D-box tracks. |
-| `cache` | Feature cache with `manifest.json`, `tracks.json`, `scenes/`, and `arrays/`. The trainer memory-maps the arrays and preserves the source per-token inside-3D-box flag. |
+| `collection` | 5 Hz tracks and native annotations in `tracks/*.npz`, indexed by `manifest.json` |
+| `setup` | `setup.json` with grouped splits and training-set normalization |
+| `bbox` | Aligned 2D box features and their manifest |
+| `cache` | RGB and 3D feature arrays, scene indices, `manifest.json` and `tracks.json` |
 
-Build these files with the [source preparation instructions](TRAINING.md#prepare-the-source-datasets), or point the configuration at existing compatible caches.
+The paper uses 4,380 training and 1,110 validation tracks grouped by ROAD clip, and 8,574 training and 1,861 validation tracks grouped by LOKI scenario.
