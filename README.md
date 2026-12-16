@@ -1,143 +1,81 @@
 # From Tracks to Labels
 
-Companion code for *From Tracks to Labels: Automatic Pedestrian Behavior Annotation Across Datasets*.
+*Automatic Pedestrian Behavior Annotation Across Datasets*
 
-## Evaluate Euro-PVI
+Given a pedestrian track, the labeler uses the full timeline to predict behavior at each timestep. We use held-out validation tracks to set a confidence cutoff. A reviewer fills gaps and can correct prefilled labels. A track bypasses review when every timestep passes the cutoff.
 
-Extract the official Euro-PVI download. Get the paper's `euro-pvi-protocol` bundle, the three labeler checkpoints, and the pinned DINOv3 and Tiny-Utonia assets. Copy [paths.example.toml](paths.example.toml) to `paths.toml`. Set `euro_pvi` to the directory containing `raw_data/` and `traj_data/`, and `euro_pvi_protocol` to the extracted label bundle. [Data and encoder setup](DATA.md#euro-pvi-benchmark-inputs)
+![Overview of the pedestrian labeling and review workflow](docs/overview.svg)
 
-Set up the [CUDA extractor environment](#set-up-the-gpu-environment) for `gpu_python`.
+The original ROAD-Waymo head produced the following results on the 1,000-track Euro-PVI benchmark with five-fold Learn then Test calibration.
 
-```bash
-export PYTHONPATH="$PWD/src"
-uv run --no-project --python "$gpu_python" python -u scripts/extract.py \
-  --paths paths.toml --config /path/to/euro-pvi-extract.toml \
-  --output outputs/euro-pvi --fit-heads
-```
+| Task | Track-weighted timestep coverage | Error among accepted labels | Tracks bypassing review |
+|---|---:|---:|---:|
+| Binary crossing | 84.92% | 2.76% | 708 / 1,000 |
+| Four-state behavior | 29.11% | 3.64% | 103 / 1,000 |
 
-Use the release config `euro-pvi-extract.toml`. The command reads RGB and depth in place, extracts all three original heads' predictions and embeddings, and runs the 60 CPU head fits. It writes the five-fold metrics and plot under `outputs/euro-pvi/head-fits/replay/`. For a quick GPU check, replace `--fit-heads` with `--sequences train/0067 train/0158 train/0339` and use a fresh output directory.
+## Quick start on CPU
 
-The official-data run on Aalto matched the prepared-data logits and embeddings for all 1,000 tracks across the three models. The 60 head fits reproduced the budget, cutoff, and fold-level metric tables exactly.
-
-Run the Learn then Test review workload and the ROAD per-class coverage table from the predictions you generated.
+Get the 30 MB `paper-replay.tar.gz` from the [artifact page](DATA.md#paper-artifacts) and place it in `artifacts/`. Run from the repository root with [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv run --locked python scripts/reproduce.py workload --inputs outputs/euro-pvi/head-fits --output outputs/euro-pvi/workload
-uv run --locked python scripts/reproduce.py class-coverage --inputs outputs/euro-pvi/head-fits --output outputs/euro-pvi/class-coverage
-```
-
-## Replay saved results on CPU
-
-The optional CPU replay regenerates the model curves from Figure 2, the empirical cutoff table, and the binary annotation timing table from saved evaluation inputs.
-
-```bash
+tar -xzf artifacts/paper-replay.tar.gz -C artifacts
 uv sync --locked
-uv run --locked python scripts/reproduce.py all --inputs /path/to/replay-bundle --output outputs/replay
+uv run --locked python scripts/reproduce.py all --inputs artifacts/paper-replay --output outputs/paper
+uv run --locked python scripts/check-results.py outputs/paper
 ```
 
-Choose an empty output directory. Use `budgets` or `timing` in place of `all` to run one part. The evaluation uses equal track weights, ranks predictions separately in each evaluation fold for the 60% comparison, and estimates empirical cutoffs on the corresponding validation folds.
+This regenerates the paper results from saved predictions and timing records. It needs no GPU, raw sensor data, or model weights. Choose an empty output directory.
 
-The replay writes `figure-2.pdf`, `budget-metrics.csv`, `cutoff-metrics.csv`, `timing-observed.csv`, and `timing-projection.csv` alongside the fold metrics and unrounded JSON results.
+## Reproduce a specific result
 
-Use `tables` with the [additional prediction archives](DATA.md#additional-table-inputs) to regenerate the temporal, modality, review workload, source transfer, and per-class coverage tables on CPU.
+Use one of these names in place of `all`. CSV rates are fractions unless the column ends in `_pct`.
+
+| Command | Output |
+|---|---|
+| `temporal` | `table-1-temporal.csv` |
+| `modalities` | `table-2-modalities.csv` |
+| `baselines` | `table-3-baselines.csv` from archived Qwen outputs and adapted-rule counts |
+| `calibration` | `table-4-calibration.csv` |
+| `timing` | `table-5-timing.csv` and `table-5-timing-projection.csv` |
+| `budgets` | `figure-3.pdf`, `figure-3.png`, budget metrics and Table 4 |
+| `workload` | `workload.csv`, `waiting-to-cross.csv`, and the LTT per-class table |
+| `supplement` | Source transfer and 100-track per-class results under `supplement/` |
+
+The baseline replay recomputes scores from saved results. It does not run Qwen inference or derive the adapted rule's road masks.
+
+## Refit classifiers on CPU
+
+Extract `embeddings.tar.gz`, the three checkpoint ZIPs, and `euro-pvi-protocol.tar.gz` into `artifacts/` as shown in the [artifact layout](DATA.md#paper-artifacts). This refits only the linear classifiers for the three source models on the saved fold subsets. It uses 200 additional labeled tracks per rotation for validation.
 
 ```bash
-uv run --locked python scripts/reproduce.py tables --inputs /path/to/replay-bundle --output outputs/tables
-```
-
-Use `temporal`, `modalities`, `workload`, `source-transfer`, or `class-coverage` to run a single comparison. Metric columns ending in `_pct` are percentages. Other rate columns are fractions.
-
-## Refit the Euro-PVI classifiers
-
-Use the [frozen embedding and split artifacts](DATA.md#head-fitting-inputs) to run all 60 main CPU fits. Only the linear classifiers are optimized. Validation selects the earliest minimum-CE head per fold, with the original head eligible at update zero.
-
-```bash
-export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-uv run --locked --extra head-fit python -u scripts/adapt.py \
-  --features-manifest /path/to/extraction/manifest.json \
-  --fold-plan /path/to/protocol/fold-plan.json --budget-reference /path/to/protocol \
+uv run --locked --extra head-fit python scripts/adapt.py \
+  --features-manifest artifacts/embeddings/manifest.json \
+  --fold-plan artifacts/euro-pvi-protocol/protocol/fold-plan.json \
+  --budget-reference artifacts/euro-pvi-protocol/protocol \
   --output outputs/head-fits
 ```
 
-Each fit saves its weights, selection history, and validation and evaluation predictions. The runner also writes the original-head predictions and the ROAD–LOKI probability ensemble. The budget figure and empirical cutoff table are in `outputs/head-fits/replay/`.
+The runner saves fitted weights, predictions, and metric tables in `outputs/head-fits/`. Use the CPU replay bundle for the full manuscript figure with the Qwen reference.
+We verified that the archived embeddings reproduce the pooled budget and calibration tables after all 60 fits.
 
-## Run the ROAD checkpoint on Euro-PVI
+## Evaluate Euro-PVI
 
-Use the same Euro-PVI paths as above and the ROAD checkpoint's `road-euro-pvi.toml`.
+For inference, get [Euro-PVI, the paper protocol, and the two frozen encoders](DATA.md#euro-pvi-benchmark-inputs). Copy [paths.example.toml](paths.example.toml) to `paths.toml`, then fill in the dataset, encoder, and checkpoint paths. Set up the [CUDA environment](TRAINING.md#gpu-environment).
 
 ```bash
 export PYTHONPATH="$PWD/src"
-uv run --no-project --python "$gpu_python" python -u scripts/predict.py \
-  --paths paths.toml --config /path/to/road-euro-pvi.toml --output outputs/road-zero-fit
+"$gpu_python" scripts/extract.py --paths paths.toml \
+  --config artifacts/euro-pvi-extract.toml --output outputs/euro-pvi --fit-heads
 ```
 
-For a smoke check, add `--sequences train/0067 train/0158 train/0339` and use a fresh output directory. Inference streams sequences from the native Euro-PVI package, encodes the RGB crops and LiDAR sweeps, and applies the original ROAD head and normalization to complete tracks. The full run writes four-state predictions and the zero-fit results for both label sets on the five paper folds.
+This reads the official RGB and depth in place, runs the three published models and fits the target heads. For a small GPU check, use `--sequences train/0067 train/0158 train/0339` in place of `--fit-heads` and a fresh output directory.
 
-To save the three models' embeddings for separate CPU head fitting, run the extraction command above without `--fit-heads`, then pass its `manifest.json` to `scripts/adapt.py`.
+We verified the official-data path against the prepared benchmark. Shared extraction matched across both layouts for all 1,000 tracks. Compared with the archived paper predictions, regenerating the encoder outputs changed pooled error at 60% coverage by at most 0.013 percentage points.
 
-## Set up the GPU environment
+## Train and evaluate your own model
 
-Use the pinned Python 3.11 CUDA requirements for the frozen encoders. Euro-PVI inference also reads native OpenEXR depth.
-
-```bash
-uv venv --python 3.11 outputs/extractor-env
-gpu_python="$PWD/outputs/extractor-env/bin/python"
-curl -fL 'https://raw.githubusercontent.com/yammooo/pedestrian-behavior-labeling/f35c0500e4a196ac49892509b51f7f53d9665178/experiments/E002a-feature-feasibility/requirements.txt' \
-  -o outputs/extractor-requirements.txt
-uv pip install --python "$gpu_python" -r outputs/extractor-requirements.txt 'OpenEXR==3.4.4'
-```
+The [training guide](TRAINING.md) covers cache preparation, source training, and evaluating a newly trained checkpoint on the same Euro-PVI folds. The [model implementation](src/tracklabel/model.py) contains the three branches, spatial pooling, temporal model and classifier.
 
 ## Build source caches
 
-Obtain the [native dataset inputs](DATA.md#native-source-preparation-inputs), including the verified frame mapping for ROAD. The companion invokes the paper's original preparation code from a pinned checkout. Set `[native]` and the four encoder paths in `paths.toml` using [the example](paths.example.toml).
-
-```bash
-git clone --no-checkout https://github.com/yammooo/pedestrian-behavior-labeling.git ../source-preparation-code
-git -C ../source-preparation-code checkout --detach f35c0500e4a196ac49892509b51f7f53d9665178
-
-uv run --locked --extra road-index python scripts/build-road-index.py \
-  --road-root /path/to/road_waymo --waymo-root /path/to/waymo-v2.0.1 \
-  --mapping-json /path/to/mapping.json --output outputs/native/road-index
-```
-
-LOKI can start directly with track preparation. `tracks` builds the 5 Hz collection, the paper's splits and training normalization, and the native box extension. Use `--source road-waymo` or `--source loki` to prepare one dataset.
-
-```bash
-uv run --locked --extra head-fit --extra road-index python scripts/build-source.py tracks \
-  --source both --paths paths.toml --workspace outputs/native
-```
-
-Set `gpu_python` to the [CUDA extractor environment](#set-up-the-gpu-environment) or an [existing compatible Python](DATA.md#native-source-preparation-inputs).
-
-Run the bounded cache build first to check the native RGB/LiDAR inputs and estimate disk use. Full builds read the matching bounded manifest.
-
-```bash
-(
-  set -e
-  for source in road-waymo loki; do
-    uv run --locked python scripts/build-source.py cache --source "$source" \
-      --paths paths.toml --workspace outputs/native --python "$gpu_python" --scope bounded
-    uv run --locked python scripts/build-source.py cache --source "$source" \
-      --paths paths.toml --workspace outputs/native --python "$gpu_python" --scope full \
-      --estimate "outputs/native/experiments/E005/${source}-cache-bounded/manifest.json"
-  done
-)
-```
-
-Set the four [training paths](DATA.md#source-training-inputs) for each source to the generated collection, setup, box extension, and full cache. All are under `outputs/native/experiments/`. For a bounded training check, point `cache` at the bounded directory and run the `train.py --smoke` command below. The bounded cache needs at least one group from each split.
-
-On Aalto, six ROAD clips and two LOKI scenarios were rebuilt and used for one training update per source. Cached features matched the original arrays exactly on 21 sampled tracks. Full-size cache builds and full training runs remain unverified in this workflow.
-
-## Train from prepared source data
-
-Set the source paths in `paths.toml` using [the example](paths.example.toml) and the [source inputs](DATA.md#source-training-inputs). Use `--smoke` for one optimizer update and bounded validation. Omit it for a full training run.
-
-```bash
-export PYTHONPATH="$PWD/src" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-uv run --no-project --python "$gpu_python" python -u scripts/train.py \
-  --paths paths.toml --source road-waymo --output outputs/road-smoke --smoke
-```
-
-For a full cache, `uv run --locked python scripts/prepare.py --paths paths.toml --source road-waymo` verifies the manifests and split counts. Use `--source loki` or `--source joint` for the other training populations. Joint training balances ROAD and LOKI within every update and gives both validation sets equal weight. Single-source ablations use `--inputs track`, `track-rgb`, or `track-lidar`. Use `--temporal framewise` for the full-input framewise comparison. The trainer saves the earliest minimum-CE weights in `best-ce.pt`, plus `best.pt` for validation macro-F1 and `last.pt`. The paper selects `best-ce.pt` and uses validation macro-F1 for early stopping.
-
-[Data and input layout](DATA.md)
+The [source preparation instructions](TRAINING.md#prepare-the-source-datasets) list the ROAD-Waymo and LOKI inputs and build commands. [DATA.md](DATA.md) describes the native layouts and artifact access.
