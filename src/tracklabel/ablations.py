@@ -177,13 +177,13 @@ def _modality_results(loaded: dict, model: str, budget: int) -> tuple[list[dict]
     return summary, folds
 
 
-def replay_temporal(inputs: Path, output: Path) -> dict:
+def replay_temporal(inputs: Path, output: Path, *, euro_only=False) -> dict:
     """Recompute source and Euro-PVI temporal-context results."""
     inputs, output = Path(inputs), Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    source = _source_rows(inputs, "temporal", ("framewise", "bilstm"))
+    source = [] if euro_only else _source_rows(inputs, "temporal", ("framewise", "bilstm"))
     euro, folds = _temporal_euro(inputs)
-    write_rows(output / "table-1-temporal.csv", [
+    write_rows(output / "table-2-temporal.csv", [
         {"population": row["source"], "model": row["model"], "metric": "macro_f1",
          "four_state": row["four_state_macro_f1"], "binary": row["binary_macro_f1"]}
         for row in source
@@ -200,11 +200,12 @@ def replay_temporal(inputs: Path, output: Path) -> dict:
     return report
 
 
-def replay_modalities(inputs: Path, output: Path) -> dict:
+def replay_modalities(inputs: Path, output: Path, *, euro_only=False) -> dict:
     """Recompute source and Euro-PVI sensor results without model fitting."""
     inputs, output = Path(inputs), Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    source = _source_rows(inputs, "modalities", ("track", "track-rgb", "track-lidar", "full"))
+    models = ("track", "track-rgb", "track-lidar", "full")
+    source = [] if euro_only else _source_rows(inputs, "modalities", models)
     summaries, folds = [], []
     for budget in (0, 100):
         archive_names = {"full": "road-full-e11", "track-rgb": "modalities/track-rgb",
@@ -234,18 +235,18 @@ def replay_modalities(inputs: Path, output: Path) -> dict:
             folds.extend(fold_rows)
     euro = {(row["model"], row["label_set"]): row for row in summaries if row["budget"] == 0}
     table = []
-    for row in source:
-        if row["source"] != "road-waymo":
-            continue
-        model = "track-only" if row["model"] == "track" else row["model"]
+    road = {row["model"]: row["four_state_macro_f1"] for row in source if row["source"] == "road-waymo"}
+    for name in models:
+        model = "track-only" if name == "track" else name
         four = euro[model, "four_state"]
-        table.append({"model": row["model"], "road_validation_macro_f1": row["four_state_macro_f1"],
+        table.append({"model": name, "road_validation_macro_f1": None if euro_only else road[name],
                       "euro_pvi_macro_f1": four["macro_f1"], "four_state_error_at_60": four["error_at_60"],
                       "binary_error_at_60": euro[model, "binary"]["error_at_60"]})
-    write_rows(output / "table-2-modalities.csv", table)
+    write_rows(output / "table-3-modalities.csv", table)
     supplement = output / "supplement"
     supplement.mkdir(exist_ok=True)
-    write_rows(supplement / "modality-source.csv", source)
+    if source:
+        write_rows(supplement / "modality-source.csv", source)
     write_rows(supplement / "modality-euro-pvi.csv", summaries)
     write_rows(supplement / "modality-euro-pvi-folds.csv", folds)
     report = {"units": "metrics are fractions in [0, 1]", "source": source, "euro_pvi": summaries}

@@ -1,4 +1,4 @@
-"""One-sequence-at-a-time adapter from native Euro-PVI to E005 model inputs."""
+"""One-sequence-at-a-time adapter from native Euro-PVI to model inputs."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ EMPTY_STAGE5 = np.zeros((0, 221), dtype=np.float16)
 
 
 def _model_xyz(camera_xyz):
-    """Camera right/down/forward to E005 forward/left/up point axes."""
+    """Camera right/down/forward to forward/left/up model coordinates."""
     xyz = np.asarray(camera_xyz, dtype=np.float32)
     return np.column_stack((xyz[:, 2], -xyz[:, 0], -xyz[:, 1]))
 
@@ -317,7 +317,7 @@ def sample_for(record, normalization):
     bbox = bbox_inputs(record["bbox"], normalization["bbox"])
     geometry = torch.from_numpy(np.concatenate((baseline, bbox), axis=1).astype(np.float32))
     if geometry.shape != (len(record["targets"]), 20):
-        raise ValueError("Euro-PVI E005 geometry must contain 20 input features")
+        raise ValueError("Euro-PVI geometry must contain 20 input features")
     geometry_valid = geometry[:, [8, 9, 10, 11, 18, 19]].bool().any(-1)
     rgb_valid = torch.from_numpy(record["rgb_valid"])
     lidar_valid = torch.from_numpy(record["lidar_valid"])

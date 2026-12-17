@@ -25,7 +25,7 @@ class AdaptationInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             base = root / "extraction"
-            manifest = {"status": "complete", "experiment": "E006c-paper-min-ce",
+            manifest = {"status": "complete", "experiment": "euro-pvi-embeddings-v1",
                 "audit_sha256": "audit", "subset_plan_sha256": "subsets", "models": {}}
             partitions = (("training", 0, 337), ("development", 337, 531),
                           ("assessment", 531, 1000))
@@ -44,7 +44,7 @@ class AdaptationInputTests(unittest.TestCase):
                     "features": {}}
                 for split, start, end in partitions:
                     count = end - start
-                    identity = {"experiment": "E006c-paper-min-ce", "checkpoint": key,
+                    identity = {"experiment": "euro-pvi-embeddings-v1", "checkpoint": key,
                         "split": split, "checkpoint_sha256": entry["checkpoint_sha256"],
                         "audit_sha256": manifest["audit_sha256"],
                         "subset_plan_sha256": manifest["subset_plan_sha256"],

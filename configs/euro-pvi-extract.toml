@@ -1,12 +1,12 @@
 [checkpoints.road-full-e11]
 path_key = "road_checkpoint"
 epoch = 11
-sha256 = "ea6ca8f191063a6674ba03d526a6543e4aaeebf0620fa0ea89d593b7e5b42531"
+sha256 = "de4308bd96111a32b27dc6b0a6ab3d4ad5dd9974bbc22dd06a1ff74933770106"
 
 [checkpoints.loki-full-e8]
 path_key = "loki_checkpoint"
 epoch = 8
-sha256 = "f93d0782718416d5005a7aeecc5b6ae794fdbc322df81fd6e81b75554cfc5b67"
+sha256 = "81535048fbed79c7119d72fd1c56bbff2f3d2d308264947c3c245bccd06fab76"
 
 [checkpoints.loki-full-e8.profile]
 frame_chunk = 2
@@ -16,10 +16,10 @@ ordinary_tokens = 65536
 [checkpoints.joint-plain-e6]
 path_key = "joint_checkpoint"
 epoch = 6
-sha256 = "417e675174e60aab9b480102e41933d10f0a8014bc50ba5627689bc5e94d3f86"
+sha256 = "01d9845092739ae91e42ac71746791c737c041a8a9592e224b5796332ceaa1ad"
 
 [evaluation]
-fold_plan_sha256 = "41486373e973abb01d4d4ce424bb49f9cfa8ad5a8f8969b3be28e3abd6afd1d9"
+fold_plan_sha256 = "3d6bcbd15a80ecae43bdfd00ed3953b9620ec80ccd3ab1a9f7abedccf240da3b"
 
 [inference]
 batch_tracks = 2

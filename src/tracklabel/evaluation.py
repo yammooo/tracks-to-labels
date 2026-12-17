@@ -30,6 +30,11 @@ def load_predictions(path: Path) -> list[dict]:
     with np.load(path, allow_pickle=False) as archive:
         required = {"logits", "targets", "gt_valid", "offsets", "metadata"}
         missing = required.difference(archive.files)
+        if "targets" in missing and "track_keys" in archive:
+            raise ValueError(
+                f"{path} contains predictions only. Run scripts/restore-labels.py first "
+                "or use scripts/reproduce.py euro-pvi for the dataset-free replay."
+            )
         if missing:
             raise ValueError(f"{path} is missing archive fields {sorted(missing)}")
         logits = archive["logits"]

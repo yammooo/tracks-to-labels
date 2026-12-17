@@ -1,4 +1,4 @@
-"""CPU replay of the two numerical supplement tables."""
+"""CPU replay of the source-transfer and per-class supplement tables."""
 
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ SOURCE_NAMES = {"road-waymo": "road-waymo", "loki": "loki", "joint": "joint"}
 FOLDS = 5
 EURO_TRACKS = 1000
 CLASS_MODEL = "road-full-e11-budget-100"
+SOURCE_MODELS = {
+    "road-full-e11": "road-waymo",
+    "loki-full-e8": "loki",
+    "joint-plain-e6": "joint",
+}
 
 
 def _read(path: Path) -> list[dict]:
@@ -136,6 +141,39 @@ def replay_source_transfer(inputs: Path, output: Path) -> list[dict]:
     rows = _source_transfer_rows(inputs)
     output.mkdir(parents=True, exist_ok=True)
     write_rows(output / "source-transfer.csv", rows)
+    return rows
+
+
+def replay_direct_transfer(inputs: Path, output: Path, *, euro_only=False) -> list[dict]:
+    """Replay the main-paper source and Euro-PVI transfer table."""
+    inputs, output = Path(inputs), Path(output)
+    source_rows = [] if euro_only else _source_transfer_rows(inputs)
+    loaded = budgets._load_all(inputs, (0,))
+    rows = []
+    for model, name, *_ in budgets.MODELS[:3]:
+        row = {"trained_on": name}
+        for validation_source in ("road-waymo", "loki"):
+            if euro_only:
+                row[f"{validation_source}_four_state_f1"] = None
+                row[f"{validation_source}_binary_f1"] = None
+                continue
+            result = next(
+                item for item in source_rows
+                if item["source"] == SOURCE_MODELS[model]
+                and item["validation_source"] == validation_source
+            )
+            row[f"{validation_source}_four_state_f1"] = result["four_state_macro_f1"]
+            row[f"{validation_source}_binary_f1"] = result["binary_macro_f1"]
+        row["euro_pvi_four_state_f1"] = budgets.evaluate_model_budget(
+            loaded, model, 0, binary=False
+        )["pooled_oof"]["macro_f1"]
+        row["euro_pvi_binary_f1"] = budgets.evaluate_model_budget(
+            loaded, model, 0, binary=True
+        )["pooled_oof"]["macro_f1"]
+        rows.append(row)
+
+    output.mkdir(parents=True, exist_ok=True)
+    write_rows(output / "table-1-direct-transfer.csv", rows)
     return rows
 
 

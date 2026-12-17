@@ -10,7 +10,7 @@ import shutil
 import numpy as np
 import torch
 
-from ..datasets.source import _E005Cache
+from ..datasets.source import _SpatialCache
 from ..encoders import DINO_PTH_SHA256, TINY_SHA256, ImageEncoder, TinyUtoniaEncoder
 from ..features import DINO_BATCH, normalized_crop, relative_xyz, rgb_crop_box, square_crop
 from .catalog import FeatureCatalog
@@ -160,7 +160,7 @@ def _projection(catalog, arrays, sampled):
 
 def _check_readback(path, catalog, tracks, setup):
     sensors = set()
-    with closing(_E005Cache(path, "road-waymo", setup, catalog.identity["manifest_sha256"],
+    with closing(_SpatialCache(path, "road-waymo", setup, catalog.identity["manifest_sha256"],
                             allow_bounded=True)) as cache:
         for row in tracks:
             for slot in range(row["slots"]):
@@ -174,7 +174,7 @@ def _check_readback(path, catalog, tracks, setup):
 
 
 def run_road_cache(args, config, probe):
-    from .spatial_cache import E005Writer, FORMAT, atomic_json
+    from .spatial_cache import SpatialCacheWriter, FORMAT, atomic_json
 
     workspace = Path(args["workspace"])
     output = Path(args["output"])
@@ -207,7 +207,7 @@ def run_road_cache(args, config, probe):
         dino = ImageEncoder(config["dino_code"], config["dino_weights"], args["device"])
         tiny = TinyUtoniaEncoder(args["utonia_code"], args["tiny_weights"], args["device"])
     output.mkdir()
-    with closing(E005Writer(output, min_free)) as writer:
+    with closing(SpatialCacheWriter(output, min_free)) as writer:
         build_road_cache(catalog, writer, groups, dino, tiny)
         arrays, payload_bytes = writer.finish()
         scenes = writer.scenes

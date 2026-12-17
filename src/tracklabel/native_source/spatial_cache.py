@@ -26,7 +26,7 @@ from tracklabel.encoders import (DINO_PTH_SHA256, DINO_REVISION, ImageEncoder, T
                                  TINY_REVISION, TinyUtoniaEncoder, UTONIA_REVISION)
 
 
-FORMAT = "e005-loki-spatial-v1"
+FORMAT = "spatial-features-v1"
 DINO_BATCH = 8
 ARRAYS = {
     "rgb_features": ("<f2", (256, 768)),
@@ -68,7 +68,7 @@ def load_configuration(probe):
     return config, probe / "loki-transform.json"
 
 
-class E005Writer:
+class SpatialCacheWriter:
     """Append unique scene/frame tokens to global files; publish manifests last."""
 
     def __init__(self, root, min_free_bytes):
@@ -89,7 +89,7 @@ class E005Writer:
 
     def begin_scene(self, group):
         if self.scene is not None or group in self.scenes:
-            raise ValueError("Duplicate/nested E005 scene")
+            raise ValueError("Duplicate/nested scene")
         self.scene = group
         self.frames = {}
         self.scene_start = dict(self.rows)
@@ -100,14 +100,14 @@ class E005Writer:
         array = np.asarray(value, dtype=dtype)
         expected = (array.shape[0], *tail)
         if array.shape != expected or not np.isfinite(array).all():
-            raise ValueError(f"Invalid/nonfinite E005 {name}")
+            raise ValueError(f"Invalid/nonfinite {name}")
         if array.shape[0] == 0:
             return self.rows[name]
         raw = memoryview(np.ascontiguousarray(array)).cast("B")
         if check_space:
             free = shutil.disk_usage(self.root).free
             if free - len(raw) < self.min_free_bytes:
-                raise OSError(f"E005 cache would cross {self.min_free_bytes} byte free-space floor")
+                raise OSError(f"Feature cache would cross {self.min_free_bytes} byte free-space floor")
         self.streams[name].write(raw)
         self.hashes[name].update(raw)
         self.rows[name] += array.shape[0]
@@ -155,18 +155,18 @@ class E005Writer:
                     or raw3.ndim != 1 or raw5.ndim != 1
                     or (raw3 < 0).any() or (raw5 < 0).any()
                     or (raw3 >= 2**32).any() or (raw5 >= 2**32).any()):
-                raise ValueError("E005 target selection outside uint32 row range")
+                raise ValueError("Target selection outside uint32 row range")
             indices3 = raw3.astype(np.uint32)
             indices5 = raw5.astype(np.uint32)
             if ((indices3 >= len(stage3[0])).any() or (indices5 >= len(stage5[0])).any()
                     or (np.diff(indices3.astype(np.int64)) <= 0).any()
                     or (np.diff(indices5.astype(np.int64)) <= 0).any()):
-                raise ValueError("Invalid per-target E005 selection")
+                raise ValueError("Invalid per-target selection")
             selected_targets.append((locator, target, indices3, indices5))
         free = shutil.disk_usage(self.root).free
         needed = 4 * sum(len(indices3) + len(indices5) for _, _, indices3, indices5 in selected_targets)
         if free - needed < self.min_free_bytes:
-            raise OSError(f"E005 cache would cross {self.min_free_bytes} byte free-space floor")
+            raise OSError(f"Feature cache would cross {self.min_free_bytes} byte free-space floor")
         next_i3, next_i5 = self.rows["stage3_indices"], self.rows["stage5_indices"]
         for locator, target, indices3, indices5 in selected_targets:
             start_i3, start_i5 = next_i3, next_i5
@@ -185,10 +185,10 @@ class E005Writer:
 
     def finish_scene(self, source_sha256):
         if self.scene is None:
-            raise RuntimeError("No E005 scene is open")
+            raise RuntimeError("No scene is open")
         safe = Path(self.scene)
         if safe.name != self.scene or safe.name in (".", ".."):
-            raise ValueError("Unsafe E005 scene ID")
+            raise ValueError("Unsafe scene ID")
         folder = self.root / "scenes" / safe
         folder.mkdir(parents=True)
         record = {"format": FORMAT, "group": self.scene, "source_stat_sha256": source_sha256,
@@ -204,7 +204,7 @@ class E005Writer:
 
     def finish(self):
         if self.scene is not None:
-            raise RuntimeError("Open E005 scene at finish")
+            raise RuntimeError("Open scene at finish")
         for stream in self.streams.values():
             stream.flush()
             os.fsync(stream.fileno())
@@ -229,7 +229,7 @@ def _representative_groups(catalog):
     for group in sorted({track["group"] for track in catalog.tracks.values()}):
         values = {track["split"] for track in catalog.tracks.values() if track["group"] == group}
         if len(values) != 1:
-            raise ValueError("Frozen LOKI scenario crosses E001 splits")
+            raise ValueError("LOKI scenario spans multiple splits")
         splits[group] = values.pop()
     frames = defaultdict(int)
     for group, _ in catalog.frames:
@@ -264,12 +264,12 @@ def _native_anchors(catalog, group, point_keys):
     participants = sorted({locator for key in point_keys for locator in catalog.frames[group, key]})
     first = {catalog.tracks[locator]["source_keys"][0] for locator in participants}
     if None in first:
-        raise ValueError("E005 usable point track has no first native frame")
+        raise ValueError("Point track has no first native frame")
     reader = catalog.native_reader(group)
     records = reader.read_frames(group, first) if first else {}
     anchors = {locator: records[catalog.tracks[locator]["source_keys"][0]]["ego_pose"] for locator in participants}
     if any(not valid_pose(value) for value in anchors.values()):
-        raise ValueError("E005 invalid LOKI anchor pose")
+        raise ValueError("Invalid LOKI anchor pose")
     return reader, anchors
 
 
@@ -279,12 +279,12 @@ def run(args):
     if not output.is_relative_to(base) or output == base:
         raise ValueError("Feature cache must be a fresh child of the workspace features directory")
     if output.exists():
-        raise FileExistsError(f"Refusing to overwrite E005 output: {output}")
+        raise FileExistsError(f"Refusing to overwrite output: {output}")
     if args.min_free_gb < 20 or not np.isfinite(args.min_free_gb):
-        raise ValueError("E005 cache requires a free-space floor of at least 20 decimal GB")
+        raise ValueError("Feature cache requires a free-space floor of at least 20 decimal GB")
     floor = int(args.min_free_gb * 10**9)
     if args.scope not in ("bounded", "full"):
-        raise ValueError("Invalid E005 scope")
+        raise ValueError("Invalid feature extraction scope")
 
     config, transform = load_configuration(args.probe)
     config["loki_root"] = str(args.loki_root or config["loki_root"])
@@ -294,14 +294,14 @@ def run(args):
         raise ValueError("Tiny-Utonia checkpoint SHA-256 mismatch")
     if args.scope == "full":
         if args.estimate is None or not args.estimate.is_file():
-            raise ValueError("Full E005 cache requires a completed bounded-cache estimate")
+            raise ValueError("Full feature cache requires a completed bounded-cache estimate")
         estimate_record = json.loads(args.estimate.read_text())
         projected = estimate_record.get("projection", {}).get("projected_total_bytes")
         if estimate_record.get("status") != "bounded-native-check" or type(projected) is not int:
             raise ValueError("Invalid bounded-cache sizing evidence")
         free = shutil.disk_usage(args.outputs_root).free
         if free < projected + floor:
-            raise OSError(f"Full E005 cache needs {projected} estimated bytes plus {floor} free; {free} available")
+            raise OSError(f"Full feature cache needs {projected} estimated bytes plus {floor} free; {free} available")
     else:
         estimate_record, projected = None, None
 
@@ -327,13 +327,13 @@ def run(args):
             requested = json.loads(args.groups.read_text())
             groups = sorted(set(requested))
             if not groups or not set(groups).issubset(all_groups):
-                raise ValueError("Bounded E005 groups must be nonempty frozen train/validation LOKI scenarios")
+                raise ValueError("Bounded groups must be nonempty frozen train/validation LOKI scenarios")
         else:
             groups = _representative_groups(catalog)
         tracks, rgb_targets, point_key_set, sample_population = _population(catalog, set(groups))
         _, _, _, full_population = _population(catalog, set(all_groups))
         if full_population["split_tracks"] != {"training": 8574, "validation": 1861}:
-            raise ValueError("Frozen LOKI E005 train/validation population changed")
+            raise ValueError("Frozen LOKI train/validation population changed")
         scope = "complete" if set(groups) == set(all_groups) and args.scope == "full" else "bounded-native-check"
         protected = dict(catalog.protected)
         protected.update({str(Path(config[k]).resolve()): checksum(config[k]) for k in ("dino_weights",)})
@@ -361,11 +361,11 @@ def run(args):
             minimum_free_bytes=floor, bounded_estimate=str(args.estimate) if args.estimate else None)
         atomic_json(output / "cache.json", progress)
         if shutil.disk_usage(output).free < floor:
-            raise OSError("Insufficient disk space before E005 extraction")
+            raise OSError("Insufficient disk space before extraction")
         with isolated_extraction():
             encoders["dino"] = ImageEncoder(config["dino_code"], config["dino_weights"], args.device)
             encoders["tiny"] = TinyUtoniaEncoder(args.utonia_code, args.tiny_checkpoint, args.device)
-        writer = E005Writer(output, floor)
+        writer = SpatialCacheWriter(output, floor)
         dino_batches = 0
         online_probe = {"rgb": None, "lidar": None}
 
@@ -458,7 +458,7 @@ def run(args):
             catalog.source_snapshots.pop(group, None)
             after = catalog.source_identity(group)
             if before != after:
-                raise ValueError("Native LOKI scene changed during E005 preparation")
+                raise ValueError("Native LOKI scene changed during preparation")
             scene_record = writer.finish_scene(before)
             progress["completed_scenes"] = scene_index
             progress["last_scene"] = group
@@ -468,13 +468,13 @@ def run(args):
             progress["scene_manifest_sha256"] = scene_record["sha256"]
             atomic_json(output / "cache.json", progress)
             if scene_index == 1 or scene_index % 10 == 0 or scene_index == len(groups):
-                print(f"LOKI E005: {scene_index}/{len(groups)} scenes, "
+                print(f"LOKI features: {scene_index}/{len(groups)} scenes, "
                       f"{writer.rows['rgb_features']} valid RGB crops, "
                       f"{writer.rows['stage3_features']} stage3 / {writer.rows['stage5_features']} stage5 tokens, "
                       f"{shutil.disk_usage(output).free/1e9:.1f} GB free", flush=True)
 
         if any(checksum(path) != digest for path, digest in protected.items()):
-            raise ValueError("Protected E005 source or encoder asset changed")
+            raise ValueError("Protected source or encoder asset changed")
         arrays, payload_bytes = writer.finish()
         tracks_record = {"format": FORMAT, "population": catalog.identity, "tracks": [
             {k: t[k] for k in ("locator", "group", "archive", "split", "slots", "source_keys", "times_us", "sha256")}
@@ -535,6 +535,6 @@ def run(args):
             progress["status"] = "failed"
         atomic_json(output / "cache.json", progress)
         if changed:
-            raise ValueError("Protected E005 source or encoder asset changed")
-    print(f"E005 {progress['status']}: {output}", flush=True)
+            raise ValueError("Protected source or encoder asset changed")
+    print(f"Feature extraction {progress['status']}: {output}", flush=True)
     return progress

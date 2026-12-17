@@ -1,46 +1,81 @@
 {
   "schema_version": 1,
-  "experiment": "E001",
+  "stage": "native-tracks-v1",
   "dataset": "road-waymo",
   "accepted_date": "2026-10-08",
-  "accepted_by": "user",
-  "review": "User confirmed train_00383 is moving and train_00425 is stopped after reviewing the saved 5 Hz RGB/LiDAR previews. Native annotations remain unchanged.",
-  "scope": "Only original ROAD observations matching the track, inclusive frame/timestamp bounds and expected native actions. Audit all native conflicts before resampling; these overrides add no GT to native-only extensions.",
+  "accepted_by": "manual-review",
+  "review": "Manual review of the 5 Hz RGB and LiDAR previews resolved two conflicting tracks as moving and stopped. Native annotations remain unchanged.",
+  "scope": "Only original ROAD observations matching the track, inclusive frame and timestamp bounds, and expected native actions. Audit all native conflicts before resampling; these overrides add no labels to native-only extensions.",
   "overrides": [
     {
-      "clip": "train_00383",
-      "tube_uid": "7fc2c418-f760-496a-927c-717d8df6ad06",
-      "road_frames_inclusive": [
-        81,
-        129
-      ],
-      "expected_native_actions": [
-        "MovTow",
-        "Stop"
-      ],
       "target": "MOVING",
       "observation_count": 49,
-      "timestamps_inclusive_us": [
-        1557546544822526,
-        1557546549622126
+      "observation_keys": [
+        "9f65d31be8c2c9fb92fc2ff64f16ec824f0bc8411f704a1d813f12fe18caa735",
+        "76537cdee33f4418bb8d76fc0893c5ebfd53affb439f6c33cbb9fb15a16a2d37",
+        "0dbad619fcbfa0432c831554cc0b099fba800d013b479a584698bd2015257e39",
+        "7dbd7a405247eb4611743748586b8fa1927004b62b0207e5d009dd506a558ae9",
+        "d538753b3ed739a7fa94e737ad95aaf5219fffc9f33c891bed698573361a8b0b",
+        "2df720b8fba170c3a03c9bbd52566f4a7d7a897c425f84d95496d6d3d318f366",
+        "d8e4d2bd7671b84c7f09e866a5ee2ca3bdda9234e608a454300279b4d8255b5f",
+        "e790baea95480e9875d4377038c7c2c0de50d13b00a232d236edb30d98962aca",
+        "e0b06680770a58ea017230260940985e69f0fbfd81e2628a4f24ff7455c7984b",
+        "e70a3ab5fe78df084c05b1ecbcb85bd2e3c5a794804565d22045f886d2c1d7a5",
+        "3d4ab7a1e3ecb5b8904c750b6657793cc782b98a4f54818d3fd8b57ce45c3921",
+        "f9f5d8b9c59c09b27f1e11da6cd68ad52cc613577ba1f9305c000a12d4fa4712",
+        "708cc3aba1637e2bed75d67fb7e86781df2f3ff5c55ac14acc2dc7aae66730df",
+        "e617aaba4e40ade925392f5984c69fbeb24acf608c0b795abe8cb443054b0bee",
+        "f4d837000f5a77a0770153dc48c9f116f58f910acbe11b977fe277511b776c1a",
+        "5d4df74a3119dc41e37b4b0df7bb6271bf1de53aa620e52317bf59fb41f79d9e",
+        "f57f98a54ccef02178157f8d63e35f1f3e373b6790818efcb4141ea226b6610c",
+        "f71978fb32acf8827d03c6185d98eeb0b59fb1cd734d11c136f007a234995d9f",
+        "31faf5bb41342d6871197d7c43c5e8a1bad11ea61ee2848d25ae5df5636a5f3d",
+        "c4445b1857ae6467ce1c08251ba6a27f57025aa644a37a2e8414b7b68e0769c5",
+        "5191cf9d6b3b5b86b1abb678016c950a90a59205953113417069d0deb66a8199",
+        "9a717917c0c03750384aae5ce3e2e1bb6248e2c5e1fe5d6be1497fe235c493f9",
+        "6ec60110c6e4f789ecf522165fb1d549a37194afe39142ca6c94436df467e1f1",
+        "ea2f3b9f47bb7e7735460b8075f52058b319953045e96602b951194dab37dcfb",
+        "e0a42083b59f7e14641ed720c5ca19426a53fd329b70cfcdf66907ee9b6716e2",
+        "6a76ba313b9e58fa7c867303c6a39d4e96d86c5bb649ebad41d06ed70e482a22",
+        "6cea58a9b4f5214af188eec120ede6e170accb20ccd2eab31ac3d59996d43f41",
+        "1800f70947988d6cc8f63fb61b88cce9567db976e97579a4851e68a9b7d5474b",
+        "ad0d88b1d47cb6d8f017a901fb72e084126c4c015566f4a79360f8d0d3260b52",
+        "8ad7067e4652018f71d8dabf0fa25377067917d601964b5c87fca239bcceac10",
+        "b2ce0cfc0ae5b60477b5370360cf0d90a4f6335a71a7c2a7e8ec7e776997daf8",
+        "41180a538d3ca6bc88618adb65090d138f867068e544e6d6b042f3e2c552896e",
+        "d46cc2195cc2a90fcd38a87ba86e406c34851c012e6804d182531eab99a57edc",
+        "cf9ef08bd4862a522513106b7765e4176e4dc37f8c28e3950fec2454893f588b",
+        "b0c53579ad9e1e8c21de31a887043c9a72b707c4eef0e8d154d5eb6c68f9356a",
+        "62703c379b719760312bc0a79168c872e67b6cdc82060548cd938f14e097d19d",
+        "982de3381b7cd423dcfb2dad72a3a046f3e4e29a62e6a8e0d1e7ef8ab23d0984",
+        "426667d548e74fee106e61ec17342d414f0d0d1a0a575b6079065878fa4b8f18",
+        "47502c41a2250de8cbf4bbdf6ed678c0d10f2073652efed67ace31e1a7c002e2",
+        "bba748aac411eae3308c8a93cfef8d6a80ef0d3442070b0f55dc765e93ce068e",
+        "78e736f8f96dfcf3e83ee4afbdac4907f841ac0ae98601d5606ce7faf91e7118",
+        "27b5e6673dcfc172092d41cb2b1ef963776a2ec664852229143cbc72d1edc843",
+        "6d040de28f3e9b126f367f6d8a68ba0534ced984f2cb08651da32f883eec40bd",
+        "713dc9422e8605003dac3d10d8a2ed66a14d895c208a92181e84d12324ad7341",
+        "c17857952342a31cb7f7c7d7f146a02901fcb4d8d7dd2bd700853352cd869594",
+        "9597e609110986164380f337688c1d475b43613148d4e7259a086c36908103ab",
+        "b9a187d9ab0a0a32318a2f5c8259811cc0b11e0a45f5f1093a64525bec8018a6",
+        "c7e674c16c781e41df57f08d856b5c4d4468230daab12f428f5ce3d9a93da868",
+        "4d740a0766d2d94548183a65801d19110503162c72c8017c948c3534ab3829fc"
       ]
     },
     {
-      "clip": "train_00425",
-      "tube_uid": "e1dce432-b655-4627-bea9-8f7e0a5f17be",
-      "road_frames_inclusive": [
-        1,
-        10
-      ],
-      "expected_native_actions": [
-        "MovAway",
-        "Stop"
-      ],
       "target": "STOPPED",
       "observation_count": 10,
-      "timestamps_inclusive_us": [
-        1558152523822478,
-        1558152524722277
+      "observation_keys": [
+        "dfcb4ea3ac219965d5281fc04b751a04b60ca9ce9055c28e4fdb3b1d5852e639",
+        "3d07a6d2519b9e53fcc337e1fc8c1f0ea8638185b7956a1e683e3af8366ba82e",
+        "8aa4406b7e3cd2068efa58404f1cde6c3db90ae93eff836bdb3295ce29c9cca1",
+        "d081d3ff839bd511a53bc4bce1c350ae5bd6521570218ac91f145e0dd599d9dc",
+        "a2e57b02903db35469e272006d361f25e082b6a5152a20b9e07f8bf997e06b9f",
+        "08d3f149581943dd488d9de49010e1d5a1f65e36c1d2320708ce45b4cf34350f",
+        "081692fc366c88ef31d8231c32a7175962d3f4012014c35b16e0e8b30c2ba981",
+        "8d3565b28d1561678a6b299072db9b275f9af760500a2abc76ec58f91beea17c",
+        "88ba719aa96b310f45c3dc1c08d335c40185aaa239d024283c6fde8ed3bfec8a",
+        "02f833a9021c06e2c2806e4a2d77bef1f47dd8beed366c7aff33113ee468c3d0"
       ]
     }
   ],

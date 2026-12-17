@@ -1,4 +1,4 @@
-"""Frozen-feature E005 full-multimodal BiLSTM classifier."""
+"""Multimodal BiLSTM classifier for pedestrian tracks."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _frame_chunks(counts: list[int], max_frames: int, max_padded_tokens: int,
 
 
 class BiLSTMTemporalBlock(nn.Module):
-    """E002f packed BiLSTM temporal block used by the E005 checkpoint."""
+    """Bidirectional LSTM for packed track sequences."""
 
     def __init__(self, dropout: float = .1):
         super().__init__()
@@ -75,7 +75,7 @@ class FramewiseMLPTemporalBlock(nn.Module):
 
 
 class SpatialReadout(nn.Module):
-    """E005 one-query, four-head attention over a frame's projected tokens."""
+    """Single-query, four-head attention over a frame's projected tokens."""
 
     def __init__(self, *, folded_attention: bool = False):
         super().__init__()
@@ -162,9 +162,9 @@ class MultimodalLabeler(nn.Module):
     def __init__(self, profile: dict, arm: str = "g-rgb-utonia", temporal: str = "bilstm-96"):
         super().__init__()
         if arm not in ARMS:
-            raise ValueError(f"Unknown E005 arm: {arm}")
+            raise ValueError(f"Unknown combination of input modalities: {arm}")
         if temporal not in TEMPORAL_BLOCKS:
-            raise ValueError(f"Unknown E005 temporal block: {temporal}")
+            raise ValueError(f"Unknown temporal block: {temporal}")
         if (not isinstance(profile, dict) or profile.get("frame_chunk", 0) < 1
                 or profile.get("frame_tokens", 0) < 1 or profile.get("ordinary_tokens", 0) < 1):
             raise ValueError("Expected positive frame_chunk, frame_tokens and ordinary_tokens profile limits")
@@ -245,7 +245,7 @@ class MultimodalLabeler(nn.Module):
     def forward(self, batch: dict[str, object], *, mode: str | None = None,
                 return_features: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if mode not in (None, "ordinary", "recompute"):
-            raise ValueError("Unknown E005 spatial execution mode")
+            raise ValueError("Unknown spatial execution mode")
         device = self.head.weight.device
         geometry, flags = (batch[key].to(device=device, dtype=torch.float32) for key in ("geometry", "flags"))
         lengths = batch["lengths"]
@@ -255,7 +255,7 @@ class MultimodalLabeler(nn.Module):
             raise ValueError("Invalid geometry/lengths shapes")
         b, t, _ = geometry.shape
         if flags.shape != (b, t, len(ARM_FLAGS[self.arm])):
-            raise ValueError("Invalid E005 validity flags for model arm")
+            raise ValueError("Input validity flags do not match the model inputs")
         if (lengths <= 0).any() or (lengths > t).any():
             raise ValueError("Invalid complete-track lengths")
         valid = torch.arange(t, device=device)[None, :] < lengths.to(device)[:, None]
@@ -322,10 +322,6 @@ def build_model(profile: dict, arm: str = "g-rgb-utonia",
                 temporal: str = "bilstm-96") -> MultimodalLabeler:
     """Construct a labeler arm; caller loads weights and sets its mode."""
     return MultimodalLabeler(profile, arm=arm, temporal=temporal)
-
-
-# The old name remains available for scripts that import paper-era identifiers.
-E005Model = MultimodalLabeler
 
 
 def collate_tracks(samples: list[dict]) -> dict[str, object]:

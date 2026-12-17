@@ -96,10 +96,9 @@ def _prediction_rows(model, rows, loader):
 def fit_head(weight, bias, fit_rows, development, assessment) -> dict:
     """Fit a frozen-feature 128→4 head and evaluate its minimum-CE checkpoint.
 
-    The update-zero checkpoint is eligible. Training follows the historical
-    E006c CPU protocol: shuffled batches of 64 from one persistent DataLoader,
-    equal per-track CE, AdamW, global gradient clipping, the sparse original
-    validation schedule, and strict 1,500-update CE patience.
+    The initial checkpoint is eligible. Training uses shuffled batches of 64,
+    equal weight per track, AdamW and global gradient clipping. Stop after
+    1,500 updates without an improvement in validation cross-entropy.
     """
     torch = _torch()
     from torch import nn

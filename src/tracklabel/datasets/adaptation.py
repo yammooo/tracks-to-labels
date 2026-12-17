@@ -1,4 +1,4 @@
-"""Read the frozen Euro-PVI embeddings and saved E006c fitting folds."""
+"""Read Euro-PVI embeddings and the five fitting folds."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def _resolve(base: Path, value: str | Path) -> Path:
 
 def _feature_identity(model_key, split, entry, manifest):
     return {
-        "experiment": "E006c-paper-min-ce",
+        "experiment": "euro-pvi-embeddings-v1",
         "checkpoint": model_key,
         "split": split,
         "checkpoint_sha256": entry["checkpoint_sha256"],
@@ -165,18 +165,17 @@ def _same_population(reference: list[dict], candidate: list[dict], context: str)
 
 
 def load_models(manifest_path: str | Path) -> dict:
-    """Load the three pinned E006c embeddings and their source linear heads.
+    """Load the three sets of Euro-PVI embeddings and their source linear heads.
 
-    Archive and checkpoint paths may be relative to the manifest or remain the
-    original absolute Aalto paths. The returned rows combine the three saved
-    feature partitions and are sorted by track locator.
+    Relative paths resolve from the manifest directory. Rows from the three
+    partitions are combined and sorted by track locator.
     """
     manifest_path = Path(manifest_path).resolve()
     manifest = json.loads(manifest_path.read_text())
     if (manifest.get("status") != "complete"
-            or manifest.get("experiment") != "E006c-paper-min-ce"
+            or manifest.get("experiment") != "euro-pvi-embeddings-v1"
             or not manifest.get("audit_sha256") or not manifest.get("subset_plan_sha256")):
-        raise ValueError(f"Not a complete E006c minimum-CE feature manifest: {manifest_path}")
+        raise ValueError(f"Expected a complete Euro-PVI embedding manifest: {manifest_path}")
     entries = manifest.get("models", {})
     loaded = {}
     for key, expected in _MODELS.items():
@@ -218,13 +217,13 @@ def _selected_locators(records: list[dict], fold: int, budget: int) -> list[str]
 
 
 def load_folds(fold_plan: str | Path, budget_reference: str | Path, rows: list[dict]) -> list[dict]:
-    """Return exact saved E006c fitting subsets and timestamp-grouped folds."""
+    """Return the saved Euro-PVI fitting subsets and timestamp-grouped folds."""
     fold_plan = Path(fold_plan)
     budget_reference = Path(budget_reference)
     plan = json.loads(fold_plan.read_text())
     folds = plan.get("folds", [])
     if len(folds) != 5 or [row.get("evaluation_fold") for row in folds] != list(range(5)):
-        raise ValueError("Expected the saved E006c five-fold plan in fold order")
+        raise ValueError("Expected the Euro-PVI five-fold plan in fold order")
     by_locator = {row["locator"]: row for row in rows}
     if len(by_locator) != len(rows):
         raise ValueError("Duplicate Euro-PVI track locator")

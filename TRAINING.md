@@ -153,4 +153,4 @@ Prediction uses the architecture and normalization stored in your checkpoint. Ev
 
 ## Verification scope
 
-We rebuilt both source populations and checked the splits, labels, track and box features, and normalization against the paper inputs. On six ROAD clips and two LOKI scenarios, we compared 21 tracks with the archived caches. All sampled RGB and LiDAR features matched exactly. Each source passed one GPU optimizer update and bounded validation on an RTX 4080 laptop. These checks cover the data path and training loop. We have not repeated full source training in this checkout.
+We rebuilt both source populations and checked the splits, labels, track and box features, and normalization against the paper inputs. For 21 tracks across six ROAD clips and two LOKI scenarios, the RGB and LiDAR features matched those used in the paper exactly. We also ran one optimizer update and validation on a small subset of each dataset on an RTX 4080 laptop GPU. These checks cover data preparation and the training loop. We have not repeated full source training with this code.

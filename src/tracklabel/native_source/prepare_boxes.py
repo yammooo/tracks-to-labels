@@ -19,12 +19,12 @@ from .population import CLASSES, targets
 
 POLICY = {"baseline": "K+T+R", "configurations": ["availability", "geometry"],
           "numeric_columns": COLUMNS, "flags": ["bbox_valid", "bbox_velocity_valid"], "sources": SOURCES,
-          "road_source_rule": "native Waymo FRONT camera boxes only; no ROAD fallback; independent of behavior GT",
+          "road_source_rule": "native Waymo FRONT camera boxes only; independent of behavior labels",
           "coordinates": "image-relative xyxy; retain native extents without clipping",
           "invalid_box": "nonfinite or nonpositive width/height: masked and reported; no fallback substitution",
-          "derivatives": "E001 immediate-neighbor rule using selected source times; no gaps or source switches",
+          "derivatives": "immediate-neighbor rule using selected source times; no gaps or source switches",
           "normalization": "valid source-training context only; population std; missing numeric zero after standardization",
-          "population": "exact eligible E001 tracks/splits/targets; no restriction by 2D or 3D availability"}
+          "population": "all eligible tracks, splits, and labels; no restriction by 2D or 3D availability"}
 
 
 def _support():
@@ -59,23 +59,23 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
     if waymo_root is not None and original["dataset"] != "road-waymo":
         raise ValueError("Waymo root applies only to ROAD-Waymo")
     setup = json.loads(setup_path.read_text())
-    if (setup.get("status") != "complete" or setup.get("experiment") != "E001" or setup.get("schema_version") != 1
+    if (setup.get("status") != "complete" or setup.get("stage") != "native-tracks-v1" or setup.get("schema_version") != 1
             or setup["dataset"] != original["dataset"] or checksum(collection/"manifest.json") != setup["collection"]["manifest_sha256"]):
-        raise ValueError("Incomplete or mismatched E001 collection/setup")
+        raise ValueError("Incomplete or mismatched native collection/setup")
     entries = [e for e in setup["tracks"] if not e["exclusions"]]
     if (not entries or len({e["locator"] for e in entries}) != len(entries)
             or len({e["archive"] for e in entries}) != len(entries)
             or any(e["archive"] not in original["tracks"] or e["split"] not in ("training", "validation", "test")
                    or setup["groups"][e["group"]] != e["split"] for e in entries)):
-        raise ValueError("Invalid frozen E001 population")
-    # Include excluded archives too when proving that preparation left E001 untouched.
+        raise ValueError("Invalid frozen source population")
+    # Include excluded archives when checking that preparation left source tracks untouched.
     protected = [collection/"manifest.json", collection/"audit.json", setup_path]
     protected += [collection/"tracks"/name for name in original["tracks"]]
     before = {str(p.resolve()): checksum(p) for p in protected}
     output.mkdir(parents=True, exist_ok=False)
     (output/"tracks").mkdir()
     started = time.monotonic()
-    record = {"schema_version": 1, "experiment": "E001b", "dataset": original["dataset"], "status": "incomplete",
+    record = {"schema_version": 1, "stage": "native-boxes-v1", "dataset": original["dataset"], "status": "incomplete",
               "created_utc": datetime.now(timezone.utc).isoformat(), "command": sys.orig_argv,
               "policy": POLICY, "clock": original["clock"], "classes": CLASSES,
               "collection": {"path": str(collection.resolve()), "manifest_sha256": checksum(collection/"manifest.json")},
@@ -99,7 +99,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
         if original["dataset"] == "road-waymo":
             native_hashes = {f: checksum(native_input/f) for f in original["sources"]["sha256"]}
             if native_hashes != original["sources"]["sha256"]:
-                raise ValueError("Native ROAD index differs from frozen E001")
+                raise ValueError("Native ROAD index differs from the prepared source tracks")
             record["native_index_sha256"] = native_hashes
             road = read_road_boxes(native_input, {g: {json.loads(e["locator"])["tube_uid"] for e in rows} for g, rows in grouped.items()})
         for scene_number, (scene, rows) in enumerate(sorted(grouped.items()), 1):
@@ -130,7 +130,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
                         dimensions[i] = native[frame]["image_size"]
                         box = boxes.get(identity["track_id"])
                         if (box is not None) != presence["loki_2d"][i]:
-                            raise ValueError("Native LOKI presence differs from E001")
+                            raise ValueError("Native LOKI box presence differs from prepared tracks")
                         if box is not None:
                             corners[i], source[i] = box, 1
                     else:
@@ -138,7 +138,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
                         road_box, waymo_box = road[scene].get(key), waymo.get(key)
                         dimensions[i] = size
                         if (road_box is not None) != presence["road_2d"][i] or (waymo_box is not None) != presence["waymo_2d"][i]:
-                            raise ValueError("Native ROAD/Waymo presence differs from E001")
+                            raise ValueError("Native ROAD/Waymo box presence differs from prepared tracks")
                         if waymo_box is not None:
                             corners[i], source[i] = waymo_box, 3
                         if road_box is not None and waymo_box is not None:
@@ -160,7 +160,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
                     raise ValueError("BBox persistence changed values")
                 y, gt = targets(metadata, original["dataset"], setup["native_audit"]["verified_overrides"])
                 if n != entry["slots"] or int(gt.sum()) != entry["gt_frames"] or [int((gt & (y == j)).sum()) for j in range(4)] != entry["class_frames"]:
-                    raise ValueError("Frozen GT/support differs from E001")
+                    raise ValueError("Prepared labels or their support changed")
                 valid = arrays["bbox_valid"]
                 track_slice = "never" if not valid.any() else "complete" if valid.all() else "partial"
                 slices = {"full": np.ones(n, dtype=bool), "bbox-valid": valid, "bbox-missing": ~valid,
@@ -169,7 +169,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
                           "track-"+track_slice: np.ones(n, dtype=bool)}
                 for name, mask in slices.items():
                     _add_support(coverage[entry["split"]][name], entry, y, gt, mask)
-                record["tracks"].append(entry | {"e001_sha256": reference["track_sha256"], "bbox_sha256": checksum(archive),
+                record["tracks"].append(entry | {"source_track_sha256": reference["track_sha256"], "bbox_sha256": checksum(archive),
                     "bbox_frames": int(valid.sum()), "bbox_velocity_frames": int(arrays["bbox_velocity_valid"].sum()),
                     "invalid_box_frames": int(invalid.sum()), "outside_image_frames": int((valid & ((corners < 0) | (corners > 1)).any(axis=1)).sum()),
                     "source_frames": {SOURCES[k]: int((source == k).sum()) for k in SOURCES},
@@ -183,7 +183,7 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
             for entry in record["tracks"]:
                 if entry["split"] == "training":
                     metadata, _ = load_track(collection/"tracks"/entry["archive"])
-                    _, arrays = load_bbox(output/"tracks"/entry["archive"], metadata, entry["e001_sha256"])
+                    _, arrays = load_bbox(output/"tracks"/entry["archive"], metadata, entry["source_track_sha256"])
                     yield normalization_sample(arrays)
         record["normalization"] = fit_normalization(training_samples())
         for split in coverage:
@@ -194,20 +194,19 @@ def prepare_bbox_extension(collection, setup_path, native_input, output, waymo_r
         if road is not None and {f: checksum(native_input/f) for f in native_hashes} != native_hashes:
             raise ValueError("Native ROAD index changed during preparation")
         record["status"] = "complete"
-        record["training_gate"] = "Review measured coverage and association qualifications; E001b training not run"
     except Exception as error:
         record["status"] = "failed"
         record["failures"].append(f"{type(error).__name__}: {error}")
         raise
     finally:
         unchanged = all(checksum(Path(p)) == digest for p, digest in before.items())
-        record["e001_unchanged"] = {"files_checked": len(before), "all_sha256_match": unchanged}
+        record["source_tracks_unchanged"] = {"files_checked": len(before), "all_sha256_match": unchanged}
         record["finished_utc"] = datetime.now(timezone.utc).isoformat()
         record["elapsed_seconds"] = time.monotonic()-started
         if not unchanged:
             record["status"] = "failed"
-            record["failures"].append("E001 files changed during bbox preparation")
+            record["failures"].append("Prepared source files changed during box preparation")
         save()
         if not unchanged:
-            raise ValueError("E001 files changed during bbox preparation")
+            raise ValueError("Prepared source files changed during box preparation")
     return record

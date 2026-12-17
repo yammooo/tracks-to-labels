@@ -15,6 +15,8 @@ On 1,000 Euro-PVI tracks, the ROAD-Waymo model gave the following results with i
 
 Coverage measures accepted timesteps, giving each track equal total weight. A track bypasses review only if **every** scored timestep is accepted.
 
+**License.** [MIT](LICENSE) covers the original, independently licensable code. The trained ROAD-Waymo and joint models and their derivatives are released under the [Waymo non-commercial agreement](docs/waymo-license.html), including its restrictions on downstream use and modification. See [license scope and attribution](NOTICE.md) for all artifacts.
+
 ## Quick start on CPU
 
 To verify the numbers above, you need [uv](https://docs.astral.sh/uv/), Git and **one 30 MB download**. The replay uses saved predictions and timing records. It requires no GPU, model weights or raw datasets.
@@ -22,42 +24,66 @@ To verify the numbers above, you need [uv](https://docs.astral.sh/uv/), Git and 
 Clone the repository once. If you already have a checkout, open a terminal in its root directory and run only the last two commands.
 
 ```bash
-git clone https://github.com/yammooo/tracks-to-labels.git
+git clone --branch v0.1.0 https://github.com/yammooo/tracks-to-labels.git
 cd tracks-to-labels
 mkdir -p artifacts
 uv sync --locked
 ```
 
-[Obtain the replay bundle](DATA.md#paper-artifacts) and save it as `artifacts/paper-replay.tar.gz`. Then run the following commands from the repository root.
+Download and verify the [replay bundle](https://github.com/yammooo/tracks-to-labels/releases/tag/v0.1.0) from the repository root. These commands use curl and Linux checksum tools.
 
 ```bash
+release=https://github.com/yammooo/tracks-to-labels/releases/download/v0.1.0
+curl -fL "$release/paper-replay.tar.gz" -o artifacts/paper-replay.tar.gz
+curl -fL "$release/SHA256SUMS" -o artifacts/SHA256SUMS
+(cd artifacts && sha256sum --check --ignore-missing SHA256SUMS) &&
 tar -xzf artifacts/paper-replay.tar.gz -C artifacts
+uv run --locked python scripts/reproduce.py euro-pvi \
+  --inputs artifacts/paper-replay --output outputs/euro-replay
+uv run --locked python scripts/check-results.py --euro-only outputs/euro-replay
+```
+
+The check should print `Euro-PVI results match.` Open `outputs/euro-replay/workload.csv` for the table above or `outputs/euro-replay/figure-3.pdf` for the effect of adding labeled tracks. This run covers Tables 4–6 and the Euro-PVI results in Tables 1–3. Source validation cells stay blank in Tables 1 and 3, and Table 2 contains only Euro-PVI rows.
+
+## Reproduce all six tables
+
+The bundle includes ROAD-Waymo and LOKI predictions without their ground-truth labels. To include source validation, prepare the tracks from your own copies of both datasets. You can skip training, GPU inference and feature extraction.
+
+1. [Configure the native paths](DATA.md#configure-data-paths) for [both datasets](DATA.md#native-source-preparation-inputs) and [build the ROAD index](TRAINING.md#1-set-the-source-and-input-paths). Skip the encoder setup.
+2. Run the following commands. If you already built both track collections and splits, start at `restore-labels.py`.
+
+```bash
+uv run --locked --extra road-index python scripts/build-source.py tracks \
+  --source both --paths paths.toml --workspace outputs/native
+uv run --locked python scripts/restore-labels.py \
+  --inputs artifacts/paper-replay --workspace outputs/native --output outputs/labeled-replay
 uv run --locked python scripts/reproduce.py all \
-  --inputs artifacts/paper-replay --output outputs/paper
+  --inputs outputs/labeled-replay --output outputs/paper
 uv run --locked python scripts/check-results.py outputs/paper
 ```
 
-The check should print `Headline paper results match.` Open `outputs/paper/workload.csv` for the table above or `outputs/paper/figure-3.pdf` for the effect of adding labeled tracks. Use a new output directory for each experiment to keep results separate.
+The check should print `Headline paper results match.` Keep the reconstructed labels local. Choose a new output directory for each run.
 
 ## Reproduce a specific result
 
-For example, to compare input modalities in Table 2, run this after extracting the replay bundle.
+For example, after reconstructing the labels, run this to reproduce Table 1.
 
 ```bash
-uv run --locked python scripts/reproduce.py modalities \
-  --inputs artifacts/paper-replay --output outputs/modalities
+uv run --locked python scripts/reproduce.py direct-transfer \
+  --inputs outputs/labeled-replay --output outputs/direct-transfer
 ```
 
-Open `outputs/modalities/table-2-modalities.csv`. To generate a different result, change the argument immediately after `scripts/reproduce.py` from `modalities` to a name below and choose a new `--output` directory.
+Open `outputs/direct-transfer/table-1-direct-transfer.csv`. Change the argument after `scripts/reproduce.py` to run a different analysis. For `baselines`, `calibration`, `timing`, `budgets`, `workload` and `class-coverage` you can use `--inputs artifacts/paper-replay` directly.
 
 | Argument | What it measures | Main output |
 |---|---|---|
-| `temporal` | Framewise vs. temporal classification | `table-1-temporal.csv` |
-| `modalities` | Track features, RGB and 3D points | `table-2-modalities.csv` |
-| `baselines` | ROAD, Qwen and the adapted Tsiakas rule | `table-3-baselines.csv` |
-| `calibration` | Held-out performance of validation-selected cutoffs | `table-4-calibration.csv` |
-| `timing` | Annotation times and projected savings | `table-5-timing.csv`, `table-5-timing-projection.csv` |
-| `budgets` | Classifier fitting with 0 to 250 target tracks | `figure-3.pdf`, `budget-metrics.csv` and Table 4 |
+| `direct-transfer` | Original classifiers evaluated on both source validation sets and Euro-PVI | `table-1-direct-transfer.csv` |
+| `temporal` | Framewise vs. temporal classification | `table-2-temporal.csv` |
+| `modalities` | Track features, RGB and 3D points | `table-3-modalities.csv` |
+| `baselines` | ROAD, Qwen and the adapted Tsiakas rule | `table-4-baselines.csv` |
+| `calibration` | Held-out performance of validation-selected cutoffs | `table-5-calibration.csv` |
+| `timing` | Annotation times and projected savings | `table-6-timing.csv`, `table-6-timing-projection.csv` |
+| `budgets` | Classifier fitting with 0 to 250 target tracks | `figure-3.pdf`, `budget-metrics.csv` and Table 5 |
 | `workload` | Review workload and waiting-to-cross outcomes | `workload.csv`, `waiting-to-cross.csv`, `supplement/ltt-per-class.csv` |
 | `supplement` | Source transfer and per-class scores after fitting on 100 tracks | `supplement/source-transfer.csv`, `supplement/road-e11-100-per-class.csv` |
 

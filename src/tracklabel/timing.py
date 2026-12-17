@@ -100,7 +100,7 @@ def replay_timing(input_dir: Path, output_dir: Path):
     workload = json.loads((input_dir / "timing-workload.json").read_text())
     report = timing_results(tracks, workload)
     (output_dir / "timing.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    write_rows(output_dir / "table-5-timing.csv", [
+    write_rows(output_dir / "table-6-timing.csv", [
         {"condition": name, **stats} for name, stats in report["observed"].items()
     ])
-    write_rows(output_dir / "table-5-timing-projection.csv", report["projections"])
+    write_rows(output_dir / "table-6-timing-projection.csv", report["projections"])

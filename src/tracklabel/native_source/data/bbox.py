@@ -62,7 +62,7 @@ def load_bbox(path, metadata, track_sha256):
     expected = {"track_locator": metadata["track_locator"], "source_frames": metadata["source_frames"],
                 "source_time_us": source_times(metadata), "track_sha256": track_sha256}
     if any(reference.get(k) != v for k, v in expected.items()):
-        raise ValueError("BBox/E001 track reference mismatch")
+        raise ValueError("Bounding-box/source-track reference mismatch")
     n = len(metadata["source_frames"])
     for key in ("bbox_valid", "bbox_velocity_valid", "loki_2d", "road_2d", "waymo_2d"):
         if arrays[key].shape != (n,) or arrays[key].dtype != bool:

@@ -197,12 +197,12 @@ def train(args):
     device = torch.device(args.device)
     torch.set_num_threads(2)
     seed_training(recipe["seed"])
-    cap_allocator = settings.get("cap_rtx4080_allocator", settings.get("aalto_allocator_cap", False))
+    cap_allocator = settings.get("cap_rtx4080_allocator", False)
     if device.type == "cuda" and cap_allocator and torch.cuda.get_device_name() == "NVIDIA GeForce RTX 4080 Laptop GPU":
         free, total = torch.cuda.mem_get_info()
         cap = min(int(.89 * total), free - 768 * 1024**2)
         if cap < 11_000_000_000:
-            raise RuntimeError("The Aalto profile needs the idle GPU")
+            raise RuntimeError("The RTX 4080 memory cap requires an idle GPU")
         torch.cuda.set_per_process_memory_fraction(cap / total)
     started = time.monotonic()
     with ExitStack() as stack:

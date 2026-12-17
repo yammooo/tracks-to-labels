@@ -85,7 +85,7 @@ def _sample(length, rgb_valid, lidar_valid, arm="g-rgb-utonia"):
 
 
 @unittest.skipIf(torch is None, "PyTorch is an optional dependency for CPU replay")
-class E005ModelTests(unittest.TestCase):
+class MultimodalLabelerTests(unittest.TestCase):
     def setUp(self):
         self.profile = {
             "frame_chunk": 2,
@@ -95,7 +95,7 @@ class E005ModelTests(unittest.TestCase):
             "sort_frames_by_tokens": True,
         }
 
-    def test_state_dict_matches_road_e005_checkpoint_layout(self):
+    def test_state_dict_matches_road_checkpoint_layout(self):
         model = build_model(self.profile)
         actual = {name: tuple(value.shape) for name, value in model.state_dict().items()}
         self.assertEqual(actual, _expected_checkpoint_shapes())

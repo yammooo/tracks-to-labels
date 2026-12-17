@@ -95,7 +95,7 @@ def replay_baselines(inputs, output):
                               "macro_f1": evaluation.classification_metrics(eval_pop)["macro_f1"],
                               "strictest_validation_error": evaluation.apply_cutoff(dev, .99, False)["error"],
                               **ltt})
-    write_rows(output / "table-3-baselines.csv", [{"method": method, **_metrics(counts)}
+    write_rows(output / "table-4-baselines.csv", [{"method": method, **_metrics(counts)}
                                                   for method, counts in pooled.items()])
     details = output / "supplement"
     details.mkdir(exist_ok=True)

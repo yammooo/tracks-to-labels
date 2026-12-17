@@ -1,9 +1,9 @@
 [checkpoint]
 epoch = 11
-sha256 = "ea6ca8f191063a6674ba03d526a6543e4aaeebf0620fa0ea89d593b7e5b42531"
+sha256 = "de4308bd96111a32b27dc6b0a6ab3d4ad5dd9974bbc22dd06a1ff74933770106"
 
 [evaluation]
-fold_plan_sha256 = "41486373e973abb01d4d4ce424bb49f9cfa8ad5a8f8969b3be28e3abd6afd1d9"
+fold_plan_sha256 = "3d6bcbd15a80ecae43bdfd00ed3953b9620ec80ccd3ab1a9f7abedccf240da3b"
 
 [inference]
 batch_tracks = 2

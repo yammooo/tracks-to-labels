@@ -73,10 +73,10 @@ def write_native_input_config(workspace: Path, source: str, source_paths: dict[s
     return config_dir
 
 
-def run_e005_from_environment() -> None:
+def run_spatial_from_environment() -> None:
     """Run the standalone companion cache builder in the selected GPU Python."""
     import os
-    args = json.loads(os.environ["TRACKLABEL_E005_ARGS"])
+    args = json.loads(os.environ["TRACKLABEL_SPATIAL_ARGS"])
     probe = Path(args["probe"])
     record = json.loads((probe / "probe.json").read_text())
     if record.get("kind") != INPUT_CONFIG_KIND or record.get("status") != "complete":

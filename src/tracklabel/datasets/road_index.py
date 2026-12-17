@@ -38,6 +38,13 @@ _POLICY = (
     "regardless of original Waymo type; preserve original geometry/type and flag semantic "
     "disagreement. No inferred identities or interpolated boxes."
 )
+_PUBLIC_MAPPING_KEYS = {
+    "schema_version", "hash_algorithm", "entries",
+}
+_PUBLIC_ENTRY_KEYS = {
+    "road_clip_sha256", "waymo_segment_sha256", "timestamp_sequence_sha256",
+    "verified_frame_sha256",
+}
 
 
 def _compact(value) -> str:
@@ -50,6 +57,85 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _text_sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _timestamp_sequence_sha256(timestamps: list[int]) -> str:
+    encoded = json.dumps(timestamps, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _frame_time_sha256(frame: int, timestamp: int) -> str:
+    encoded = json.dumps([frame, timestamp], separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _is_sha256(value) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value))
+
+
+def _resolve_public_mapping(public: dict, road_clips, waymo_root: Path) -> dict[str, dict]:
+    """Resolve hashed clip/segment names against local annotations and filenames."""
+    if (not isinstance(public, dict) or set(public) != _PUBLIC_MAPPING_KEYS
+            or public.get("schema_version") != 1 or public.get("hash_algorithm") != "sha256"
+            or not isinstance(public.get("entries"), list)):
+        raise ValueError("Unsupported public ROAD mapping schema")
+
+    clips_by_hash = {_text_sha256(clip): clip for clip in road_clips}
+    if len(clips_by_hash) != len(road_clips):
+        raise ValueError("Local ROAD clips do not have unique SHA-256 IDs")
+    segment_hashes = set()
+    for row in public["entries"]:
+        if not isinstance(row, dict) or set(row) != _PUBLIC_ENTRY_KEYS:
+            raise ValueError("Public mapping entries must contain hashes only")
+        if any(not _is_sha256(row[key]) for key in (
+                "road_clip_sha256", "waymo_segment_sha256", "timestamp_sequence_sha256")):
+            raise ValueError("Invalid SHA-256 value in public ROAD mapping")
+        frame_checks = row["verified_frame_sha256"]
+        if (not isinstance(frame_checks, list) or not frame_checks
+                or any(not _is_sha256(value) for value in frame_checks)
+                or len(set(frame_checks)) != len(frame_checks)):
+            raise ValueError("Invalid verified frame/time checks in public ROAD mapping")
+        if row["road_clip_sha256"] not in clips_by_hash:
+            raise ValueError("A mapped ROAD clip is absent from the local annotations")
+        if row["waymo_segment_sha256"] in segment_hashes:
+            raise ValueError("A Waymo segment is mapped more than once")
+        segment_hashes.add(row["waymo_segment_sha256"])
+
+    if len({row["road_clip_sha256"] for row in public["entries"]}) != len(public["entries"]):
+        raise ValueError("A ROAD clip is mapped more than once")
+
+    segments = {}
+    for split in ("training", "validation"):
+        image_dir = waymo_root / split / "camera_image"
+        if not image_dir.is_dir():
+            continue
+        for path in image_dir.glob("*.parquet"):
+            digest = _text_sha256(path.stem)
+            if digest not in segment_hashes:
+                continue
+            if digest in segments:
+                raise ValueError("A mapped Waymo segment appears in multiple local splits")
+            segments[digest] = (split, path.stem)
+    missing_segments = segment_hashes - set(segments)
+    if missing_segments:
+        raise FileNotFoundError(f"{len(missing_segments)} mapped Waymo segments are missing locally")
+
+    resolved = {}
+    for row in public["entries"]:
+        clip = clips_by_hash[row["road_clip_sha256"]]
+        split, scene = segments[row["waymo_segment_sha256"]]
+        resolved[clip] = {
+            "waymo_split": split,
+            "segment_context_name": scene,
+            "timestamp_sequence_sha256": row["timestamp_sequence_sha256"],
+            "verified_frame_sha256": row["verified_frame_sha256"],
+        }
+    return resolved
 
 
 def _read_json(path: Path):
@@ -86,35 +172,33 @@ def _scene_rows(path: Path, columns: list[str], pc, pq, *, camera_front=False):
 def _verified_frames(clip: str, entry: dict, mapping: dict, image_rows: list[dict], raw: dict):
     scene = mapping.get("segment_context_name")
     split = mapping.get("waymo_split")
-    annotation_splits = [value for value in entry.get("split_ids", []) if value != "all"]
-    if mapping.get("road_split") not in annotation_splits:
-        raise ValueError(f"{clip}: ROAD split differs from the native annotation")
-    if mapping.get("camera_name") != 1:
-        raise ValueError(f"{clip}: correspondence is not FRONT camera 1")
-    if mapping.get("segment_context_name") != scene or mapping.get("waymo_split") != split:
-        raise ValueError(f"{clip}: mapping does not match the annotation entry")
     timestamps = sorted(row[_K + "frame_timestamp_micros"] for row in image_rows)
     if len(timestamps) != len(set(timestamps)):
         raise ValueError(f"{clip}: duplicate FRONT image timestamp")
     contexts = {row[_K + "segment_context_name"] for row in image_rows}
     if contexts != {scene}:
         raise ValueError(f"{clip}: FRONT image keys contain an unexpected scene")
-    frame_times = mapping.get("frame_timestamps_micros")
-    statuses = mapping.get("frame_statuses")
-    if not isinstance(frame_times, dict) or not isinstance(statuses, dict):
-        raise ValueError(f"{clip}: mapping lacks frame timestamps/statuses")
+    if _timestamp_sequence_sha256(timestamps) != mapping.get("timestamp_sequence_sha256"):
+        raise ValueError(f"{clip}: local FRONT timestamp sequence differs from the mapping")
+    frame_checks = set(mapping.get("verified_frame_sha256", ()))
+    local_checks = {
+        _frame_time_sha256(frame, timestamp): (frame, timestamp)
+        for frame, timestamp in enumerate(timestamps, start=1)
+    }
+    if not frame_checks or not frame_checks.issubset(local_checks):
+        raise ValueError(f"{clip}: local FRONT frame/time checks differ from the mapping")
+
     verified = {}
     for frame, frame_entry in entry["frames"].items():
         annotations = frame_entry.get("annos", {}).values()
         if not any("Ped" in _labels(raw, "agent", annotation) for annotation in annotations):
             continue
-        status = statuses.get(str(frame), "")
-        timestamp = frame_times.get(str(frame))
         index = int(frame) - 1
-        if not status.startswith("verified_") or not isinstance(timestamp, int):
-            raise ValueError(f"{clip} frame {frame}: pedestrian row lacks verified timestamp")
-        if index < 0 or index >= len(timestamps) or timestamps[index] != timestamp:
-            raise ValueError(f"{clip} frame {frame}: verified timestamp/order mismatch")
+        if index < 0 or index >= len(timestamps):
+            raise ValueError(f"{clip} frame {frame}: outside the native FRONT sequence")
+        timestamp = timestamps[index]
+        if _frame_time_sha256(int(frame), timestamp) not in frame_checks:
+            raise ValueError(f"{clip} frame {frame}: pedestrian row lacks a verified frame/time check")
         verified[str(frame)] = timestamp
     return verified, len(timestamps)
 
@@ -227,6 +311,10 @@ def _row(clip, frame, aid, annotation, road_split, waymo_split, scene, timestamp
 def _build_clip(clip, entry, mapping, raw, waymo_root: Path, output: Path, pa, pc, pq):
     scene = mapping["segment_context_name"]
     split = mapping["waymo_split"]
+    road_splits = [value for value in entry.get("split_ids", []) if value != "all"]
+    if len(road_splits) != 1:
+        raise ValueError(f"{clip}: expected one local ROAD split")
+    road_split = road_splits[0]
     root = waymo_root / split
     image_path = _component(waymo_root, split, "camera_image", scene)
     image_rows = _scene_rows(
@@ -293,7 +381,7 @@ def _build_clip(clip, entry, mapping, raw, waymo_root: Path, output: Path, pa, p
                 if "Ped" not in _labels(raw, "agent", annotation):
                     continue
                 row = _row(
-                    clip, frame, aid, annotation, mapping["road_split"], split, scene,
+                    clip, frame, aid, annotation, road_split, split, scene,
                     timestamp, 1, camera_boxes, associations, lidar, raw,
                 )
                 writer.writerow(row)
@@ -343,10 +431,9 @@ def _write_index(road_root: Path, waymo_root: Path, mapping_path: Path, output: 
     definitions.pop("_label_vocabularies")
     (output / "road_label_definitions.json").write_text(json.dumps(definitions, indent=2), encoding="utf-8")
 
-    mappings = _read_json(mapping_path)
-    if not isinstance(mappings, dict):
-        raise ValueError("Mapping input must be a JSON object keyed by ROAD clip ID")
-    clips = [clip] if clip else sorted(db)
+    public_mapping = _read_json(mapping_path)
+    mappings = _resolve_public_mapping(public_mapping, db, waymo_root)
+    clips = [clip] if clip else sorted(mappings)
     missing = [key for key in clips if key not in db or key not in mappings]
     if missing:
         raise ValueError(f"ROAD annotation/mapping entries missing: {missing[:5]}")

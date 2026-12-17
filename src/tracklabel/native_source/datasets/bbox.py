@@ -40,7 +40,7 @@ def read_loki_boxes(root, scene, requested, expected_hash):
             boxes[track] = np.array([left, top, left+width, top+height]) / np.tile(size, 2)
         records[frame] = {"image_size": size, "boxes": boxes}
     if digest.hexdigest() != expected_hash:
-        raise ValueError(f"{scene}: native LOKI scene differs from frozen E001")
+        raise ValueError(f"{scene}: native LOKI scene differs from prepared source tracks")
     if set(records) != requested:
         raise ValueError(f"{scene}: missing selected native frame")
     return records, {"annotation_odometry_sha256": digest.hexdigest(), "image_sizes": [list(s) for s in sorted(sizes)],
@@ -72,7 +72,7 @@ def read_waymo_boxes(scene, selected_ids, waymo_root=None):
         raise ValueError("Missing native camera boxes or image dimensions")
     digest = checksum(box_path)
     if digest != scene["component_sha256"]["camera_box"]:
-        raise ValueError("Native camera boxes differ from frozen E001")
+        raise ValueError("Native camera boxes differ from prepared source tracks")
     prefix = "[CameraCalibrationComponent]."
     sizes = []
     for row in preparation_rows(calibration, name, ["key.segment_context_name", "key.camera_name", prefix+"width", prefix+"height"]):

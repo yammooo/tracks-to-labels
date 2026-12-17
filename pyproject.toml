@@ -5,6 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tracks-to-labels"
 version = "0.1.0"
+license = {file = "LICENSE"}
 description = "Reproduce the experiments in From Tracks to Labels"
 requires-python = ">=3.11,<3.12"
 dependencies = [

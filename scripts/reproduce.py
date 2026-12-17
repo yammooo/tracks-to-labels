@@ -7,7 +7,7 @@ from pathlib import Path
 from tracklabel.ablations import replay_modalities, replay_temporal
 from tracklabel.baselines import qwen_at_60, replay_baselines
 from tracklabel.budgets import replay_budgets
-from tracklabel.supplement import replay_class_coverage, replay_source_transfer
+from tracklabel.supplement import replay_class_coverage, replay_direct_transfer, replay_source_transfer
 from tracklabel.timing import replay_timing
 from tracklabel.workload import replay_workload
 
@@ -21,9 +21,21 @@ def supplement(inputs, output):
     replay_class_coverage(inputs, output / "supplement")
 
 
+def euro_pvi(inputs, output):
+    budgets(inputs, output)
+    for replay in (replay_direct_transfer, replay_temporal, replay_modalities):
+        replay(inputs, output, euro_only=True)
+    replay_baselines(inputs, output)
+    replay_timing(inputs, output)
+    replay_workload(inputs, output)
+    replay_class_coverage(inputs, output / "supplement")
+
+
 REPLAYS = {
+    "euro-pvi": euro_pvi,
     "budgets": budgets,
     "calibration": partial(replay_budgets, calibration_only=True),
+    "direct-transfer": replay_direct_transfer,
     "timing": replay_timing,
     "temporal": replay_temporal,
     "modalities": replay_modalities,
@@ -33,7 +45,8 @@ REPLAYS = {
     "source-transfer": replay_source_transfer,
     "class-coverage": replay_class_coverage,
 }
-ALL = ("budgets", "temporal", "modalities", "baselines", "timing", "workload", "supplement")
+ALL = ("budgets", "direct-transfer", "temporal", "modalities", "baselines", "timing",
+       "workload", "supplement")
 
 
 def main():

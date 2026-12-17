@@ -87,7 +87,7 @@ class SourceDataTests(unittest.TestCase):
                 bbox_path = bbox / "tracks" / archive_name
                 np.savez_compressed(bbox_path, metadata=np.array(json.dumps(bbox_ref)), **bbox_arrays)
                 bbox_rows.append({"archive": archive_name, "locator": locator, "split": split,
-                                  "e001_sha256": track_sha, "bbox_sha256": _digest(bbox_path)})
+                                  "source_track_sha256": track_sha, "bbox_sha256": _digest(bbox_path)})
 
                 for slot, time_us in enumerate(metadata["source_frames"]):
                     raw_arrays["rgb_features"].append(np.full((256, 768), slot + 1, dtype="<f2"))
@@ -115,7 +115,7 @@ class SourceDataTests(unittest.TestCase):
                                    "times_us": metadata["source_time_us"], "sha256": track_sha})
 
             setup = {
-                "schema_version": 1, "experiment": "E001", "status": "complete", "dataset": "loki",
+                "schema_version": 1, "stage": "native-tracks-v1", "status": "complete", "dataset": "loki",
                 "collection": {"manifest_sha256": collection_sha},
                 "tracks": rows, "groups": {f"scenario-{split}": split for split in ("training", "validation")},
                 "normalization": {"K+T+R": stats8},
@@ -125,7 +125,7 @@ class SourceDataTests(unittest.TestCase):
             setup_path.write_text(json.dumps(setup))
             setup_sha = _digest(setup_path)
             bbox_record = {
-                "schema_version": 1, "experiment": "E001b", "status": "complete", "dataset": "loki",
+                "schema_version": 1, "stage": "native-boxes-v1", "status": "complete", "dataset": "loki",
                 "collection": {"manifest_sha256": collection_sha}, "setup": {"sha256": setup_sha},
                 "baseline_normalization": stats8, "normalization": stats6,
                 "policy": {"baseline": "K+T+R"}, "tracks": bbox_rows,
@@ -152,16 +152,16 @@ class SourceDataTests(unittest.TestCase):
             for group, frames in scene_frames.items():
                 scene_path = cache / "scenes" / group / "manifest.json"
                 scene_path.parent.mkdir(parents=True, exist_ok=True)
-                scene_path.write_text(json.dumps({"format": "e005-loki-spatial-v1", "group": group,
+                scene_path.write_text(json.dumps({"format": "spatial-features-v1", "group": group,
                                                   "frames": frames}))
                 scene_specs[group] = {"path": f"scenes/{group}/manifest.json", "sha256": _digest(scene_path)}
             population = {"dataset": "loki", "manifest_sha256": collection_sha,
                           "setup_sha256": setup_sha, "tracks_sha256": "fixture-population"}
             tracks_path = cache / "tracks.json"
-            tracks_path.write_text(json.dumps({"format": "e005-loki-spatial-v1",
+            tracks_path.write_text(json.dumps({"format": "spatial-features-v1",
                                                "population": population, "tracks": cache_rows}))
             cache_manifest = {
-                "format": "e005-loki-spatial-v1", "status": "complete", "population": population,
+                "format": "spatial-features-v1", "status": "complete", "population": population,
                 "tracks_sha256": _digest(tracks_path), "arrays": arrays_record,
                 "scenes": scene_specs,
                 "payload_bytes": sum(row["bytes"] for row in arrays_record.values()),
@@ -191,12 +191,12 @@ class SourceDataTests(unittest.TestCase):
             finally:
                 data.close()
 
-            tracks_path.write_text(json.dumps({"format": "e005-loki-spatial-v1",
+            tracks_path.write_text(json.dumps({"format": "spatial-features-v1",
                                                "population": population, "tracks": cache_rows[:1]}))
             cache_manifest.update(status="bounded-native-check", tracks_sha256=_digest(tracks_path),
                                   scenes={"scenario-training": scene_specs["scenario-training"]})
             (cache / "manifest.json").write_text(json.dumps(cache_manifest))
-            with self.assertRaisesRegex(ValueError, "complete E005 source cache"):
+            with self.assertRaisesRegex(ValueError, "complete spatial feature cache"):
                 SourceTracks(cache, collection, setup_path, bbox, "training")
             bounded = SourceTracks(cache, collection, setup_path, bbox, "training", allow_bounded=True)
             try:

@@ -1,4 +1,4 @@
-"""Write shared Euro-PVI inference outputs for the existing CPU head fitter."""
+"""Write shared Euro-PVI inference outputs for CPU classifier fitting."""
 
 from hashlib import sha256
 import json
@@ -57,7 +57,7 @@ def save_extraction(output, rows_by_model, checkpoints, fold_plan, complete):
                         "timeline_sha256": sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()})
     manifest = {
         "status": "complete" if complete else "partial",
-        "experiment": "E006c-paper-min-ce",
+        "experiment": "euro-pvi-embeddings-v1",
         "audit_sha256": _checksum(audit),
         "subset_plan_sha256": _checksum(fold_plan),
         "partition_fold": fold["evaluation_fold"],

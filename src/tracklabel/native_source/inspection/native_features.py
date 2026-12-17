@@ -73,7 +73,7 @@ def native_scene(reader, scene_id, keys, tracks, frozen, *, include_rgb=True):
     scene = reader.scenes[scene_id]
     actual = reader.index_scene(scene_id)["provenance"]
     if actual["component_sha256"] != frozen["component_sha256"] or actual["association_ids"] != frozen["association_ids"]:
-        raise ValueError("Native ROAD components/associations differ from frozen E001")
+        raise ValueError("Native ROAD components or associations differ from prepared source tracks")
     camera, size = {}, None
     if include_rgb:
         camera, size, _ = read_waymo_boxes(frozen, set(tracks), reader.waymo_root)

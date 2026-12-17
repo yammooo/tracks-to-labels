@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import csv
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
 
 
 _PARTITIONS = {"train": ("train", "seq_train"), "valtest": ("valtest", "seq_valtest")}
-_FRAME_FIELDS = ("split", "seq", "frame", "image_ts", "yaw", "rgb_valid", "depth_valid")
+_FRAME_FIELDS = ("split", "seq", "frame", "sensor_key", "yaw", "rgb_valid", "depth_valid")
 
 
 def _rounded_vector(value):
@@ -37,7 +38,7 @@ class NativeEuroPVI:
     """Expose raw trajectory frames and protocol-declared native sensor paths.
 
     `protocol` may be a path to `camera-frames.csv` or its containing folder.
-    The compact CSV stores only frame-to-image timestamps, input-validity flags,
+    The compact CSV stores hashed sensor filename stems, input-validity flags,
     and the project-derived camera yaw needed to reproduce the model inputs.
     Raw positions and camera coordinates always come directly from Euro-PVI.
     """
@@ -78,9 +79,9 @@ class NativeEuroPVI:
                 frames = by_sequence.setdefault(key, {})
                 if frame in frames:
                     raise ValueError(f"Duplicate camera protocol frame: {split}/{sequence}/{frame}")
-                image_ts = row["image_ts"].strip()
-                if image_ts and not image_ts.isdecimal():
-                    raise ValueError(f"Invalid image timestamp in camera-frames.csv: {image_ts!r}")
+                key = row["sensor_key"].strip()
+                if key and (len(key) != 64 or any(c not in "0123456789abcdef" for c in key)):
+                    raise ValueError(f"Invalid sensor key in camera-frames.csv: {key!r}")
                 yaw_text = row["yaw"].strip()
                 try:
                     yaw = float(yaw_text) if yaw_text else None
@@ -90,10 +91,10 @@ class NativeEuroPVI:
                     raise ValueError(f"Non-finite camera yaw in camera-frames.csv: {yaw_text!r}")
                 rgb_valid = _flag(row["rgb_valid"], "rgb_valid")
                 depth_valid = _flag(row["depth_valid"], "depth_valid")
-                if (rgb_valid or depth_valid) and not image_ts:
-                    raise ValueError(f"Valid sensor input has no image timestamp: {row}")
+                if (rgb_valid or depth_valid) and not key:
+                    raise ValueError(f"Valid sensor input has no sensor key: {row}")
                 frames[frame] = {
-                    "image_ts": image_ts or None,
+                    "sensor_key": key,
                     "yaw": yaw,
                     "rgb_valid": rgb_valid,
                     "depth_valid": depth_valid,
@@ -142,6 +143,11 @@ class NativeEuroPVI:
         raw_directory = self.root / "raw_data" / raw_partition / f"{sequence:04d}"
         if not raw_directory.is_dir():
             raise FileNotFoundError(f"Euro-PVI raw sequence is missing: {raw_directory}")
+        timestamps = {
+            sha256(path.stem.encode()).hexdigest(): path.stem
+            for pattern in ("images/*.webp", "depth/*.exr")
+            for path in raw_directory.glob(pattern) if path.stem.isdecimal()
+        }
         frames = {}
         timestamp_annotations = saved["ts_anno_dict"]
         for frame_index, inputs in sorted(protocol.items()):
@@ -180,7 +186,9 @@ class NativeEuroPVI:
                     raise ValueError(f"Duplicate agent {instance_id} in Euro-PVI frame {frame_key}")
                 agents_by_id[str(instance_id)] = agent
 
-            timestamp = inputs["image_ts"]
+            timestamp = timestamps.get(inputs["sensor_key"])
+            if timestamp is None and (inputs["rgb_valid"] or inputs["depth_valid"]):
+                raise FileNotFoundError(f"No matching sensor file for {sequence_id} frame {frame_index}")
             rgb_path = None
             lidar_path = None
             if inputs["rgb_valid"]:

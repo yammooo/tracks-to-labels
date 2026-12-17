@@ -1,4 +1,4 @@
-"""E005 input transforms needed to reproduce the frozen Euro-PVI feature path."""
+"""Geometry and sensor feature transforms for Euro-PVI."""
 
 from __future__ import annotations
 

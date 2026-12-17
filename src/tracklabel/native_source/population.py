@@ -36,23 +36,10 @@ def mapped_target(actions, dataset):
     return next(iter(states), -100)
 
 
-def override_for(observation, overrides):
-    """Both native frame and timestamp bounds must agree, with exact actions."""
-    matches = []
-    for override in overrides:
-        if (observation["clip"], observation["tube_uid"]) != (override["clip"], override["tube_uid"]):
-            continue
-        in_frame = override["road_frames_inclusive"][0] <= observation["frame"] <= override["road_frames_inclusive"][1]
-        in_time = override["timestamps_inclusive_us"][0] <= observation["timestamp"] <= override["timestamps_inclusive_us"][1]
-        if in_frame != in_time:
-            raise ValueError("Override frame/timestamp scope mismatch")
-        if in_frame:
-            if sorted(observation["actions"]) != sorted(override["expected_native_actions"]):
-                raise ValueError("Override native actions mismatch")
-            matches.append(override)
-    if len(matches) > 1:
-        raise ValueError("Overlapping overrides")
-    return matches[0] if matches else None
+def observation_key(row):
+    """Match reviewed observations without distributing native identifiers or actions."""
+    fields = [row["clip"], row["tube_uid"], row["frame"], row["timestamp"], sorted(row["actions"])]
+    return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
 
 def audit_native(manifest, native_input, override_path):
@@ -71,16 +58,20 @@ def audit_native(manifest, native_input, override_path):
             if checksum(Path(native_input) / name) != expected:
                 raise ValueError(f"Native source checksum mismatch: {name}")
         policy = json.loads(Path(override_path).read_text())
-        if (policy.get("schema_version") != 1 or policy.get("experiment") != "E001"
+        if (policy.get("schema_version") != 1 or policy.get("stage") != "native-tracks-v1"
                 or policy.get("dataset") != dataset
                 or policy.get("source_binding") != "Exact clip, tube, frame range, timestamps, and native action labels are checked during source preparation."):
             raise ValueError("Invalid ROAD override policy")
         overrides = policy["overrides"]
-        for o in overrides:
-            frames, times = o["road_frames_inclusive"], o["timestamps_inclusive_us"]
-            if (len(frames) != 2 or len(times) != 2 or frames[0] > frames[1] or times[0] > times[1]
-                    or o["observation_count"] != frames[1]-frames[0]+1 or o["target"] not in CLASSES):
-                raise ValueError("Invalid accepted override bounds/count/target")
+        reviewed = {}
+        for index, item in enumerate(overrides):
+            keys = item["observation_keys"]
+            if not keys or len(keys) != item["observation_count"] or item["target"] not in CLASSES:
+                raise ValueError("Invalid reviewed observation count or target")
+            for key in keys:
+                if key in reviewed:
+                    raise ValueError("Overlapping overrides")
+                reviewed[key] = index
         seen, matches = {}, [[] for _ in overrides]
         for row in road_waymo.annotation_rows(Path(native_input)):
             clip, tube = row["road_clip_id"], row["road_tube_uid"]
@@ -104,18 +95,16 @@ def audit_native(manifest, native_input, override_path):
                             item["annotation_ids"].append(row["road_annotation_id"])
                 continue
             seen[key] = signature
-            override = override_for(observation, overrides)
-            if override is not None:
-                target = CLASSES.index(override["target"])
-                matches[overrides.index(override)].append(observation | {"target": target, "annotation_ids": [row["road_annotation_id"]]})
+            index = reviewed.get(observation_key(observation))
+            if index is not None:
+                target = CLASSES.index(overrides[index]["target"])
+                matches[index].append(observation | {"target": target, "annotation_ids": [row["road_annotation_id"]]})
             else:
                 target = mapped_target(observation["actions"], dataset)
             count(observation["actions"], target, locator(clip=clip, tube_uid=tube))
         for override, observations in zip(overrides, matches):
-            if (len(observations) != override["observation_count"]
-                    or sorted(o["frame"] for o in observations) != list(range(override["road_frames_inclusive"][0], override["road_frames_inclusive"][1]+1))
-                    or [min((o["timestamp"] for o in observations), default=None), max((o["timestamp"] for o in observations), default=None)] != override["timestamps_inclusive_us"]):
-                raise ValueError("Override identity/bounds/count mismatch")
+            if len(observations) != override["observation_count"]:
+                raise ValueError("Reviewed ROAD observations differ from the expected set")
         evidence["verified_overrides"] = [o for observations in matches for o in observations]
         evidence["policy"] = {"path": str(Path(override_path).resolve()), "sha256": checksum(override_path),
                               "annotation_export_sha256": manifest["sources"]["sha256"]["pedestrians.csv.gz"],
@@ -138,7 +127,7 @@ def audit_native(manifest, native_input, override_path):
         evidence["source_sha256"] = verified_scenes
         evidence["policy"] = {"mapping": MAPPING[dataset], "future_target_shift": False}
     else:
-        raise ValueError("Unsupported E001 dataset")
+        raise ValueError("Unsupported source dataset")
     evidence["action_sets"] = dict(sorted(action_sets.items()))
     evidence["class_frames"] = {name: class_counts[str(i)] for i, name in enumerate(CLASSES)}
     evidence["unmapped_frames"] = class_counts["-100"]
@@ -166,7 +155,7 @@ def targets(metadata, dataset, verified_overrides=()):
             action = annotations.get("label3d", {}).get("intended_actions")
             actions = [action] if action else []
         else:
-            raise ValueError("Unsupported E001 dataset")
+            raise ValueError("Unsupported source dataset")
         result[i] = mapped_target(actions, dataset)
     return result, result != -100
 
@@ -181,7 +170,7 @@ def setup(collection, native_input, output, override_path):
     started = time.monotonic()
     manifest = load_manifest(collection)
     output.mkdir(parents=True, exist_ok=False)
-    record = {"schema_version": 1, "experiment": "E001", "status": "incomplete", "dataset": manifest["dataset"],
+    record = {"schema_version": 1, "stage": "native-tracks-v1", "status": "incomplete", "dataset": manifest["dataset"],
               "created_utc": datetime.now(timezone.utc).isoformat(),
               "command": sys.orig_argv, "output": str(output.resolve()),
               "collection": {"path": str(collection.resolve()), "manifest_sha256": checksum(collection / "manifest.json"),

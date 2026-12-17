@@ -15,7 +15,7 @@ MODELS = (
     ("road-full-e11", "ROAD-Waymo", "o", "-", "#18688c"),
     ("loki-full-e8", "LOKI", "s", "--", "#a45019"),
     ("joint-plain-e6", "Joint", "^", ":", "#76549b"),
-    ("road-loki-mean", "ROAD + LOKI mean", "D", "-.", "#218c75"),
+    ("road-loki-mean", "Ensemble", "D", "-.", "#34834a"),
 )
 BUDGETS = (0, 25, 50, 100, 250)
 FOLDS = 5
@@ -166,7 +166,9 @@ def _plot(rows: list[dict], output: Path, qwen_errors: dict | None = None) -> No
     from matplotlib.lines import Line2D
 
     by_key = {(row["model"], row["budget"], row["label_set"]): row for row in rows}
-    fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.7))
+    ink = "#26343D"
+    size = 8.3
+    fig, axes = plt.subplots(1, 2, figsize=(3.65, 2.05))
     x = np.arange(len(BUDGETS))
     for ax, label_set, title in zip(axes, ("four_state", "binary"), ("Four-state", "Binary crossing"), strict=True):
         for model, label, marker, linestyle, color in MODELS:
@@ -176,33 +178,39 @@ def _plot(rows: list[dict], output: Path, qwen_errors: dict | None = None) -> No
             ax.errorbar(x, errors, yerr=[errors - ranges[:, 0], ranges[:, 1] - errors],
                         fmt="none", ecolor=color, alpha=0.46, elinewidth=0.7, capsize=2, zorder=2)
             ax.plot(x, errors, marker=marker, linestyle=linestyle, color=color,
-                    linewidth=1.0, markersize=4, markeredgewidth=0.6, zorder=3)
+                    linewidth=1.0, markersize=3, markeredgewidth=0.6, zorder=3)
         if qwen_errors is not None:
             qwen_error = 100 * qwen_errors[label_set]
-            qwen_line = ax.axhline(qwen_error, color="#333a42", linestyle="--", linewidth=1.0,
-                                   label="Qwen3-VL")
+            qwen_line = ax.axhline(qwen_error, xmin=.035, xmax=.965, color="#333a42",
+                                   linestyle=(0, (6, 3)), linewidth=1.1, zorder=1.5, label="Qwen3-VL")
             ax.set_ylim(top=max(ax.get_ylim()[1], 1.16 * qwen_error))
-        ax.set_title(title, fontsize=10)
+        ax.set_title(title, fontsize=9, pad=3, weight="bold")
         ax.set_ylim(bottom=0)
-        ax.set_xticks(x, BUDGETS, fontsize=9)
-        ax.tick_params(axis="y", labelsize=9, length=2)
+        ax.set_xticks(x, BUDGETS, fontsize=size)
+        ax.tick_params(colors=ink, width=.5, length=2, labelsize=size)
+        ax.spines[["left", "bottom"]].set_color("#728087")
+        ax.spines[["left", "bottom"]].set_linewidth(.5)
         ax.grid(axis="y", color="#dddddd", linewidth=0.6)
         ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
 
-    axes[0].set_ylabel("Error at 60% coverage (%)", fontsize=9)
-    fig.supxlabel("Labeled fitting tracks", y=0.02, fontsize=9)
+    axes[0].set_ylabel("Error (%)", fontsize=size)
+    fig.supxlabel("Tracks used for fine-tuning", y=0.02, fontsize=size)
     handles = [Line2D([], [], color=color, marker=marker, linestyle=linestyle,
-                      linewidth=1.0, markersize=4, label=label)
+                      linewidth=1.0, markersize=3, label=label)
                for _, label, marker, linestyle, color in MODELS]
     if qwen_errors is not None:
         handles.append(qwen_line)
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0),
-               ncol=len(handles), frameon=False, fontsize=8,
-               handlelength=2.2, columnspacing=0.9)
-    fig.subplots_adjust(left=0.10, right=0.995, bottom=0.22, top=0.77, wspace=0.21)
-    for extension in ("pdf", "png"):
-        fig.savefig(output.with_suffix(f".{extension}"), dpi=240, bbox_inches="tight")
+               ncol=3, frameon=False, fontsize=size, handletextpad=.45,
+               labelspacing=.3, handlelength=2, columnspacing=1.0)
+    for label in fig.findobj(matplotlib.text.Text):
+        label.set_fontfamily(["Liberation Sans", "DejaVu Sans"])
+        label.set_color(ink)
+    fig.subplots_adjust(left=.135, right=.995, bottom=.22, top=.67, wspace=.29)
+    with matplotlib.rc_context({"pdf.fonttype": 42}):
+        for extension in ("pdf", "png"):
+            fig.savefig(output.with_suffix(f".{extension}"), dpi=240, bbox_inches="tight", pad_inches=.02)
     plt.close(fig)
 
 
@@ -244,7 +252,7 @@ def replay_budgets(input_dir: Path, output_dir: Path, *, calibration_only: bool 
         "budget_results": results,
         "cutoff_table": cutoff_table,
     }
-    _write_csv(output_dir / "table-4-calibration.csv", [
+    _write_csv(output_dir / "table-5-calibration.csv", [
         {"model": row["model"], "budget": row["budget"], "label_set": row["label_set"],
          "macro_f1": row["pooled_oof"]["macro_f1"],
          "development_coverage": row["pooled_oof"]["development_at_5pct"]["coverage"],

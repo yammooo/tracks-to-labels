@@ -24,7 +24,7 @@ from tracklabel.source_preparation import (  # noqa: E402
 
 
 SOURCES = ("road-waymo", "loki")
-E005_FORMAT = "e005-loki-spatial-v1"
+SPATIAL_FORMAT = "spatial-features-v1"
 
 
 def _config_path(path_file: Path, table: str, key: str, *, required: bool = True) -> Path | None:
@@ -103,7 +103,7 @@ def _validate_setup(path: Path, collection: Path, source: str) -> dict:
     collection_sha = _hash_or_none(collection / "manifest.json")
     if (
         setup.get("status") != "complete"
-        or setup.get("experiment") != "E001"
+        or setup.get("stage") != "native-tracks-v1"
         or setup.get("dataset") != source
         or setup.get("collection", {}).get("manifest_sha256") != collection_sha
     ):
@@ -118,7 +118,7 @@ def _validate_bbox(path: Path, collection: Path, setup_path: Path, source: str) 
     record = _load_json(manifest_path)
     if (
         record.get("status") != "complete"
-        or record.get("experiment") != "E001b"
+        or record.get("stage") != "native-boxes-v1"
         or record.get("dataset") != source
         or record.get("collection", {}).get("manifest_sha256") != _hash_or_none(collection / "manifest.json")
         or record.get("setup", {}).get("sha256") != _hash_or_none(setup_path)
@@ -212,7 +212,7 @@ def _validate_cache(path: Path, source: str, scope: str, collection: Path, setup
             raise ValueError(f"cache dataset mismatch: {path}")
         population = record.get("population", {})
     else:
-        if record.get("dataset") != source or record.get("format") != E005_FORMAT:
+        if record.get("dataset") != source or record.get("format") != SPATIAL_FORMAT:
             raise ValueError(f"cache dataset/format mismatch: {path}")
         population = record.get("population", {})
     if (
@@ -242,8 +242,8 @@ def _run_cache(python: Path, workspace: Path, args: dict) -> None:
     environment = os.environ.copy()
     prior = environment.get("PYTHONPATH")
     environment["PYTHONPATH"] = str(COMPANION_SRC) + (os.pathsep + prior if prior else "")
-    environment["TRACKLABEL_E005_ARGS"] = json.dumps(args, sort_keys=True)
-    adapter = "from tracklabel.source_preparation import run_e005_from_environment; run_e005_from_environment()"
+    environment["TRACKLABEL_SPATIAL_ARGS"] = json.dumps(args, sort_keys=True)
+    adapter = "from tracklabel.source_preparation import run_spatial_from_environment; run_spatial_from_environment()"
     command = [str(python), "-c", adapter]
     print("$ " + " ".join(command) + f"  # {args['source']} {args['scope']}", flush=True)
     subprocess.run(command, cwd=REPRODUCTION_ROOT, env=environment, check=True)

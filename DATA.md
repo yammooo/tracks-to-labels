@@ -4,7 +4,8 @@ Choose one workflow. Each row lists everything you need to obtain for that step.
 
 | Goal | Files from the authors | Other downloads |
 |---|---|---|
-| Recompute the paper tables and Figure 3 | Replay bundle | None |
+| Recompute Euro-PVI results and Figure 3 | Replay bundle | None |
+| Include source validation in Tables 1–3 and the supplement | Replay bundle, frame mapping | ROAD-Waymo annotations, Waymo Perception, LOKI |
 | Fit new classifiers on saved embeddings | Embeddings, protocol, three checkpoints | None |
 | Run all three models on Euro-PVI | Protocol, three checkpoints, extraction settings | Euro-PVI, both frozen encoders |
 | Train on ROAD-Waymo | Frame mapping | ROAD-Waymo annotations, Waymo Perception, both encoders |
@@ -13,16 +14,18 @@ Choose one workflow. Each row lists everything you need to obtain for that step.
 
 ## Paper artifacts
 
-The bundles are staged for release. Check [GitHub Releases](https://github.com/yammooo/tracks-to-labels/releases) first. If a file is unavailable, [request it from the authors](https://github.com/yammooo/tracks-to-labels/issues/new) by filename. For the frame mapping, mention the ROAD and Waymo versions you can access. Do not post credentials or dataset files in an issue.
+Use [release v0.1.0](https://github.com/yammooo/tracks-to-labels/releases/tag/v0.1.0) for the files below and `SHA256SUMS`. For the CPU quick start, download only `paper-replay.tar.gz` and `SHA256SUMS`. Keep each release together. Older fold plans, embeddings and source cache manifests may be incompatible.
 
 | Bundle | Filename | Contents |
 |---|---|---|
-| Replay | `paper-replay.tar.gz` (30 MB) | Predictions, reference labels, evaluation masks, rule counts and anonymized timing records |
+| Replay | `paper-replay.tar.gz` (30 MB) | Predictions, Euro-PVI reference labels and masks, rule counts and anonymized timing records. ROAD-Waymo and LOKI predictions include hashed track keys and offsets only alongside logits. |
 | Embeddings | `embeddings.tar.gz` (22 MB) | 128-dimensional vectors and original classifier scores for all three models |
-| Protocol | `euro-pvi-protocol.tar.gz` (0.5 MB) | Behavior labels, sensor alignment, five folds and fitting subsets |
+| Protocol | `euro-pvi-protocol.tar.gz` | Behavior labels, sensor alignment, five folds and fitting subsets |
 | Checkpoints | `road-full-e11.zip`, `loki-full-e8.zip`, `joint-plain-e6.zip` (about 3 MB each) | ROAD, LOKI and joint weights with their training normalization statistics |
 | Extraction settings | `euro-pvi-extract.toml` | Model settings and expected checkpoint checksums |
-| Frame mapping | `road-waymo-mapping.tar.gz` (1.5 MB) | ROAD frame IDs matched to Waymo segments and timestamps |
+| Frame mapping | `road-waymo-mapping.tar.gz` | Hashed alignment keys for matching local ROAD and Waymo data |
+
+**[Model and data terms](NOTICE.md).** The ROAD-Waymo and joint checkpoint archives include the [Waymo Dataset License Agreement for Non-Commercial Use](https://waymo.com/open/terms/#license-agreement) and attribution. Use and modification of those weights are subject to that agreement, including the non-commercial restrictions in Section 4. Obtain the raw datasets and frozen encoders separately under their respective terms.
 
 From the repository root, run `mkdir -p artifacts`. Save the files for your workflow and the accompanying `SHA256SUMS` in that directory. On Linux, check the downloaded files and unpack them once with the following commands. The loops skip missing archives, so you can download a subset. Stop if a checksum fails.
 
@@ -54,11 +57,11 @@ artifacts/
   road-waymo-mapping/mapping.json
 ```
 
-For CPU workflows, return to the [replay](README.md#quick-start-on-cpu) or [classifier fitting](README.md#refit-classifiers-on-cpu) instructions. Neither needs a paths file.
+The [Euro-PVI replay](README.md#quick-start-on-cpu) and [classifier fitting](README.md#refit-classifiers-on-cpu) work without a paths file.
 
 ## Configure data paths
 
-For GPU workflows, copy [paths.example.toml](paths.example.toml) to `paths.toml` once. Edit only the entries needed for your workflow. Paths are absolute or relative to the directory holding `paths.toml`. Keep top-level entries above the first bracketed section. The template already points to the extracted paper files and the default training outputs.
+To prepare source tracks or run GPU workflows, copy [paths.example.toml](paths.example.toml) to `paths.toml` once. Edit only the entries needed for your workflow. Paths are absolute or relative to the directory holding `paths.toml`. Keep top-level entries above the first bracketed section. The template already points to the extracted paper files and the default training outputs.
 
 ## Euro-PVI benchmark inputs
 
@@ -73,7 +76,7 @@ Request [Euro-PVI from its provider](https://www.mpi-inf.mpg.de/departments/comp
     ...
 ```
 
-Keep `euro_pvi_protocol = "artifacts/euro-pvi-protocol"`. The loader uses `reference-labels.csv` to match annotations and boxes by split, sequence, pedestrian ID and frame. It reads sensor timestamps, availability and camera yaw from `camera-frames.csv`. The loader selects the 1,000 benchmark tracks automatically. Leave the original images, depth files and trajectories in place.
+Keep `euro_pvi_protocol = "artifacts/euro-pvi-protocol"`. The loader uses `reference-labels.csv` to match annotations and boxes by split, sequence, pedestrian ID and frame. It matches the hashed keys in `camera-frames.csv` to local WebP and EXR filename stems and reads sensor availability and fitted camera yaw from the same CSV. The loader selects the 1,000 benchmark tracks automatically. Leave the original images, depth files and trajectories in place.
 
 ## Frozen encoders
 
